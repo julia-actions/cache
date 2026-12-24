@@ -446,3 +446,27 @@ jobs:
       run: |
         packages_dir = joinpath(first(DEPOT_PATH), "packages")
         @assert !isdir(joinpath(packages_dir, "Example")) "Example package should NOT be in cache"
+
+  # Single required check that fails unless every job listed in `needs` succeeded.
+  # A skipped or cancelled job counts as a failure.
+  finalize:
+    needs:
+      - check-dist
+      - test-save-nomatrix
+      - test-restore-nomatrix
+      - test-save-cloned-registry
+      - test-restore-cloned-registry
+      - test-restore-after-failure
+      - test-no-restore-after-failure
+    # Run even when a needed job failed or was skipped; otherwise this job would be
+    # skipped too, and branch protection treats a skipped required check as passing.
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Check that all needed jobs succeeded
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |
+        jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+        jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
