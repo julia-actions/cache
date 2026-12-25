@@ -1,10 +1,13 @@
 import * as core from '@actions/core';
 import * as exec from '@actions/exec';
 import * as cache from '@actions/cache';
+import fs from 'fs';
 import path from 'path';
 import { spawn, execSync } from 'child_process';
+import type { ChildProcess } from 'child_process';
 import { fileURLToPath } from 'url';
 import type { Writable } from 'stream';
+import { finished, pipeline } from 'stream/promises';
 import { Storage as GoogleCloudStorage } from '@google-cloud/storage';
 import { DeleteOldCachesMode, parseDeleteOldCachesMode } from './delete-old-caches.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -31,47 +34,54 @@ function isZstdAvailable(): boolean {
     }
 }
 
-function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths }: StreamSaveOptions): Promise<void> {
+// Resolves once the child process has exited with status 0.
+function exited(proc: ChildProcess, name: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-        const tarArgs = ['-cf', '-', ...excludePaths, ...includePaths];
-        const tarProc = spawn('tar', tarArgs, { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
-
-        const compressProc = spawn(compressCmd, compressArgs, { stdio: ['pipe', 'pipe', 'inherit'] });
-
-        let errorOccurred = false;
-        const onError = (err: Error): void => {
-            if (!errorOccurred) {
-                errorOccurred = true;
-                tarProc.kill();
-                compressProc.kill();
-                outStream.destroy(err);
-                reject(err);
-            }
-        };
-
-        tarProc.on('error', onError);
-        compressProc.on('error', onError);
-        outStream.on('error', onError);
-
-        tarProc.on('close', (code) => {
-            if (code !== 0 && !errorOccurred) {
-                onError(new Error(`tar process failed with exit code ${code}`));
-            }
+        proc.on('error', reject);
+        proc.on('close', (code, signal) => {
+            if (code === 0) resolve();
+            else reject(new Error(`${name} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}`));
         });
-
-        compressProc.on('close', (code) => {
-            if (code !== 0 && !errorOccurred) {
-                onError(new Error(`${compressCmd} process failed with exit code ${code}`));
-            }
-        });
-
-        outStream.on('finish', () => {
-            if (!errorOccurred) resolve();
-        });
-
-        tarProc.stdout.pipe(compressProc.stdin);
-        compressProc.stdout.pipe(outStream);
     });
+}
+
+// Streams tar through the compressor and into outStream.
+// Only ends outStream after both tar and the compressor have exited with status 0,
+// so a failing tar or compressor cannot finalize a partial archive in GCS.
+async function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths }: StreamSaveOptions): Promise<void> {
+    const tarArgs = ['-cf', '-', ...excludePaths, ...includePaths];
+    const tarProc = spawn('tar', tarArgs, { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
+    const compressProc = spawn(compressCmd, compressArgs, { stdio: ['pipe', 'pipe', 'inherit'] });
+
+    let firstError: unknown;
+    const fail = (error: unknown): void => {
+        if (firstError === undefined) {
+            firstError = error;
+            tarProc.kill();
+            compressProc.kill();
+            outStream.destroy(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+
+    // Track outStream from the start so an async error emitted between the
+    // pipeline finishing and outStream.end() is never unhandled.
+    const outDone = finished(outStream);
+    const outFailed = outDone.catch(fail);
+
+    await Promise.all([
+        pipeline(tarProc.stdout, compressProc.stdin),
+        pipeline(compressProc.stdout, outStream, { end: false }),
+        exited(tarProc, 'tar'),
+        exited(compressProc, compressCmd),
+    ].map(p => p.catch(fail)));
+
+    if (firstError !== undefined) {
+        await outFailed;
+        throw firstError;
+    }
+
+    outStream.end();
+    await outDone;
 }
 
 async function run() {
@@ -134,7 +144,6 @@ async function run() {
                     throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
                 }
                 // Save the cache to Google Cloud Storage
-                core.info(`Saving cache to GCS with key: ${cacheKey}`);
                 try {
                     const depotPath = core.getState('depot');
                     const cwd = process.platform === 'win32' && depotPath ? depotPath.split(':')[0] + ':/' : '/';
@@ -142,36 +151,44 @@ async function run() {
                         const rel = path.relative(cwd, p.slice(1));
                         return `--exclude=${process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel}`;
                     });
-                    const includePaths = cachePaths.filter(p => !p.startsWith('!')).map(p => {
-                        const rel = path.relative(cwd, p);
-                        return process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel;
-                    });
+                    const includePaths = cachePaths
+                        .filter(p => !p.startsWith('!') && fs.existsSync(p))
+                        .map(p => {
+                            const rel = path.relative(cwd, p);
+                            return process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel;
+                        });
 
-                    const compressCmd = useZstd ? 'zstd' : 'gzip';
-                    const compressArgs = useZstd ? ['-T0'] : ['-c'];
-                    const ext = useZstd ? '.tar.zst' : '.tar.gz';
+                    if (includePaths.length === 0) {
+                        core.info('No cache paths exist on disk. Skipping GCS cache save.');
+                    } else {
+                        core.info(`Saving cache to GCS with key: ${cacheKey}`);
 
-                    const storage = new GoogleCloudStorage();
-                    const bucket = storage.bucket(gcpBucket);
+                        const compressCmd = useZstd ? 'zstd' : 'gzip';
+                        const compressArgs = useZstd ? ['-T0'] : ['-c'];
+                        const ext = useZstd ? '.tar.zst' : '.tar.gz';
 
-                    const exactFile = bucket.file(`${cacheKey}${ext}`);
-                    const outStream = exactFile.createWriteStream({
-                        metadata: {
-                            contentType: useZstd ? 'application/zstd' : 'application/gzip'
+                        const storage = new GoogleCloudStorage();
+                        const bucket = storage.bucket(gcpBucket);
+
+                        const exactFile = bucket.file(`${cacheKey}${ext}`);
+                        const outStream = exactFile.createWriteStream({
+                            metadata: {
+                                contentType: useZstd ? 'application/zstd' : 'application/gzip'
+                            }
+                        });
+
+                        core.info(`Streaming tar + ${useZstd ? 'zstd' : 'gzip'} directly to GCS (${cacheKey}${ext})...`);
+                        await streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths });
+
+                        if (restoreKey !== cacheKey) {
+                            core.info(`Copying cache to restore key: ${restoreKey}${ext}`);
+                            const restoreFile = bucket.file(`${restoreKey}${ext}`);
+                            await exactFile.copy(restoreFile);
                         }
-                    });
 
-                    core.info(`Streaming tar + ${useZstd ? 'zstd' : 'gzip'} directly to GCS (${cacheKey}${ext})...`);
-                    await streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths });
-
-                    if (restoreKey !== cacheKey) {
-                        core.info(`Copying cache to restore key: ${restoreKey}${ext}`);
-                        const restoreFile = bucket.file(`${restoreKey}${ext}`);
-                        await exactFile.copy(restoreFile);
+                        core.info('Cache saved to GCS successfully');
+                        cacheSaved = true;
                     }
-
-                    core.info('Cache saved to GCS successfully');
-                    cacheSaved = true;
                 } catch (error) {
                     core.warning(`Failed to save cache to GCS: ${getErrorMessage(error)}`);
                 }
@@ -240,4 +257,23 @@ async function run() {
     }
 }
 
-run();
+function flushStream(stream: NodeJS.WriteStream): Promise<void> {
+    return new Promise<void>(resolve => {
+        if (!stream.writable || stream.destroyed) {
+            resolve();
+            return;
+        }
+        stream.write('', () => resolve());
+    });
+}
+
+run().finally(async () => {
+    // @google-cloud/storage's createWriteStream wraps its resumable Upload stream in
+    // duplexify, whose _destroy() calls uploadStream.destroy() without forwarding the
+    // error. Upload#makeRequestStream only aborts its HTTP request on 'error', so an
+    // aborted GCS upload leaves an open socket that keeps Node alive until GCS times
+    // it out (~6 minutes). Exit explicitly once all post-step work and log output have
+    // completed, preserving process.exitCode (e.g. from core.setFailed).
+    await Promise.all([flushStream(process.stdout), flushStream(process.stderr)]);
+    process.exit();
+});
