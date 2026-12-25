@@ -61195,6 +61195,7 @@ function escapeProperty(s) {
 var external_crypto_ = __nccwpck_require__(6982);
 // EXTERNAL MODULE: external "fs"
 var external_fs_ = __nccwpck_require__(9896);
+var external_fs_default = /*#__PURE__*/__nccwpck_require__.n(external_fs_);
 ;// CONCATENATED MODULE: ./node_modules/@actions/core/lib/file-command.js
 // For internal use, subject to change.
 // We use any as a valid input type
@@ -120065,6 +120066,8 @@ function saveCacheV2(paths_1, key_1, options_1) {
     });
 }
 //# sourceMappingURL=cache.js.map
+;// CONCATENATED MODULE: external "stream/promises"
+const promises_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("stream/promises");
 // EXTERNAL MODULE: ./node_modules/google-auth-library/build/src/index.js
 var build_src = __nccwpck_require__(492);
 // EXTERNAL MODULE: ./node_modules/@google-cloud/projectify/build/src/index.js
@@ -123051,7 +123054,7 @@ class GaxiosInterceptorManager extends Set {
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-var _a;
+var gaxios_a;
 
 
 
@@ -123117,10 +123120,10 @@ class Gaxios {
         }
         // prepare headers
         if (input && typeof input === 'object' && 'headers' in input) {
-            _a.mergeHeaders(headers, input.headers);
+            gaxios_a.mergeHeaders(headers, input.headers);
         }
         if (init) {
-            _a.mergeHeaders(headers, new Headers(init.headers));
+            gaxios_a.mergeHeaders(headers, new Headers(init.headers));
         }
         // prepare request
         if (typeof input === 'object' && !(input instanceof URL)) {
@@ -123144,7 +123147,7 @@ class Gaxios {
     async _defaultAdapter(config) {
         const fetchImpl = config.fetchImplementation ||
             this.defaults.fetchImplementation ||
-            (await _a.#getFetch());
+            (await gaxios_a.#getFetch());
         // node-fetch v3 warns when `data` is present
         // https://github.com/node-fetch/node-fetch/issues/1000
         const preparedOpts = { ...config };
@@ -123330,7 +123333,7 @@ class Gaxios {
     async #prepareRequest(options) {
         // Prepare Headers - copy in order to not mutate the original objects
         const preparedHeaders = new Headers(this.defaults.headers);
-        _a.mergeHeaders(preparedHeaders, options.headers);
+        gaxios_a.mergeHeaders(preparedHeaders, options.headers);
         // Merge options
         const opts = node_modules_extend(true, {}, this.defaults, options);
         if (!opts.url) {
@@ -123420,7 +123423,7 @@ class Gaxios {
             // don't do any of the following options - use the user-provided agent.
         }
         else if (proxy && this.#urlMayUseProxy(opts.url, opts.noProxy)) {
-            const HttpsProxyAgent = await _a.#getProxyAgent();
+            const HttpsProxyAgent = await gaxios_a.#getProxyAgent();
             if (this.agentCache.has(proxy)) {
                 opts.agent = this.agentCache.get(proxy);
             }
@@ -123594,7 +123597,7 @@ class Gaxios {
         return base;
     }
 }
-_a = Gaxios;
+gaxios_a = Gaxios;
 //# sourceMappingURL=gaxios.js.map
 ;// CONCATENATED MODULE: ./node_modules/gaxios/build/esm/src/index.js
 // Copyright 2018 Google LLC
@@ -135826,6 +135829,8 @@ function parseDeleteOldCachesMode(inputValue) {
 
 
 
+
+
 const post_dirname = external_path_default().dirname((0,external_url_.fileURLToPath)(import.meta.url));
 function post_getErrorMessage(error) {
     return error instanceof Error ? error.message : String(error);
@@ -135839,41 +135844,50 @@ function isZstdAvailable() {
         return false;
     }
 }
-function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths }) {
+// Resolves once the child process has exited with status 0.
+function exited(proc, name) {
     return new Promise((resolve, reject) => {
-        const tarArgs = ['-cf', '-', ...excludePaths, ...includePaths];
-        const tarProc = (0,external_child_process_.spawn)('tar', tarArgs, { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
-        const compressProc = (0,external_child_process_.spawn)(compressCmd, compressArgs, { stdio: ['pipe', 'pipe', 'inherit'] });
-        let errorOccurred = false;
-        const onError = (err) => {
-            if (!errorOccurred) {
-                errorOccurred = true;
-                tarProc.kill();
-                compressProc.kill();
-                outStream.destroy(err);
-                reject(err);
-            }
-        };
-        tarProc.on('error', onError);
-        compressProc.on('error', onError);
-        outStream.on('error', onError);
-        tarProc.on('close', (code) => {
-            if (code !== 0 && !errorOccurred) {
-                onError(new Error(`tar process failed with exit code ${code}`));
-            }
-        });
-        compressProc.on('close', (code) => {
-            if (code !== 0 && !errorOccurred) {
-                onError(new Error(`${compressCmd} process failed with exit code ${code}`));
-            }
-        });
-        outStream.on('finish', () => {
-            if (!errorOccurred)
+        proc.on('error', reject);
+        proc.on('close', (code, signal) => {
+            if (code === 0)
                 resolve();
+            else
+                reject(new Error(`${name} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}`));
         });
-        tarProc.stdout.pipe(compressProc.stdin);
-        compressProc.stdout.pipe(outStream);
     });
+}
+// Streams tar through the compressor and into outStream.
+// Only ends outStream after both tar and the compressor have exited with status 0,
+// so a failing tar or compressor cannot finalize a partial archive in GCS.
+async function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths }) {
+    const tarArgs = ['-cf', '-', ...excludePaths, ...includePaths];
+    const tarProc = (0,external_child_process_.spawn)('tar', tarArgs, { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
+    const compressProc = (0,external_child_process_.spawn)(compressCmd, compressArgs, { stdio: ['pipe', 'pipe', 'inherit'] });
+    let firstError;
+    const fail = (error) => {
+        if (firstError === undefined) {
+            firstError = error;
+            tarProc.kill();
+            compressProc.kill();
+            outStream.destroy(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+    // Track outStream from the start so an async error emitted between the
+    // pipeline finishing and outStream.end() is never unhandled.
+    const outDone = (0,promises_namespaceObject.finished)(outStream);
+    const outFailed = outDone.catch(fail);
+    await Promise.all([
+        (0,promises_namespaceObject.pipeline)(tarProc.stdout, compressProc.stdin),
+        (0,promises_namespaceObject.pipeline)(compressProc.stdout, outStream, { end: false }),
+        exited(tarProc, 'tar'),
+        exited(compressProc, compressCmd),
+    ].map(p => p.catch(fail)));
+    if (firstError !== undefined) {
+        await outFailed;
+        throw firstError;
+    }
+    outStream.end();
+    await outDone;
 }
 async function run() {
     try {
@@ -135928,7 +135942,6 @@ async function run() {
                     throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
                 }
                 // Save the cache to Google Cloud Storage
-                info(`Saving cache to GCS with key: ${cacheKey}`);
                 try {
                     const depotPath = getState('depot');
                     const cwd = process.platform === 'win32' && depotPath ? depotPath.split(':')[0] + ':/' : '/';
@@ -135936,30 +135949,38 @@ async function run() {
                         const rel = external_path_default().relative(cwd, p.slice(1));
                         return `--exclude=${process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel}`;
                     });
-                    const includePaths = cachePaths.filter(p => !p.startsWith('!')).map(p => {
+                    const includePaths = cachePaths
+                        .filter(p => !p.startsWith('!') && external_fs_default().existsSync(p))
+                        .map(p => {
                         const rel = external_path_default().relative(cwd, p);
                         return process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel;
                     });
-                    const compressCmd = useZstd ? 'zstd' : 'gzip';
-                    const compressArgs = useZstd ? ['-T0'] : ['-c'];
-                    const ext = useZstd ? '.tar.zst' : '.tar.gz';
-                    const storage = new Storage();
-                    const bucket = storage.bucket(gcpBucket);
-                    const exactFile = bucket.file(`${cacheKey}${ext}`);
-                    const outStream = exactFile.createWriteStream({
-                        metadata: {
-                            contentType: useZstd ? 'application/zstd' : 'application/gzip'
-                        }
-                    });
-                    info(`Streaming tar + ${useZstd ? 'zstd' : 'gzip'} directly to GCS (${cacheKey}${ext})...`);
-                    await streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths });
-                    if (restoreKey !== cacheKey) {
-                        info(`Copying cache to restore key: ${restoreKey}${ext}`);
-                        const restoreFile = bucket.file(`${restoreKey}${ext}`);
-                        await exactFile.copy(restoreFile);
+                    if (includePaths.length === 0) {
+                        info('No cache paths exist on disk. Skipping GCS cache save.');
                     }
-                    info('Cache saved to GCS successfully');
-                    cacheSaved = true;
+                    else {
+                        info(`Saving cache to GCS with key: ${cacheKey}`);
+                        const compressCmd = useZstd ? 'zstd' : 'gzip';
+                        const compressArgs = useZstd ? ['-T0'] : ['-c'];
+                        const ext = useZstd ? '.tar.zst' : '.tar.gz';
+                        const storage = new Storage();
+                        const bucket = storage.bucket(gcpBucket);
+                        const exactFile = bucket.file(`${cacheKey}${ext}`);
+                        const outStream = exactFile.createWriteStream({
+                            metadata: {
+                                contentType: useZstd ? 'application/zstd' : 'application/gzip'
+                            }
+                        });
+                        info(`Streaming tar + ${useZstd ? 'zstd' : 'gzip'} directly to GCS (${cacheKey}${ext})...`);
+                        await streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths });
+                        if (restoreKey !== cacheKey) {
+                            info(`Copying cache to restore key: ${restoreKey}${ext}`);
+                            const restoreFile = bucket.file(`${restoreKey}${ext}`);
+                            await exactFile.copy(restoreFile);
+                        }
+                        info('Cache saved to GCS successfully');
+                        cacheSaved = true;
+                    }
                 }
                 catch (error) {
                     warning(`Failed to save cache to GCS: ${post_getErrorMessage(error)}`);
@@ -136029,5 +136050,23 @@ async function run() {
         warning(`Post action failed: ${post_getErrorMessage(error)}`);
     }
 }
-run();
+function flushStream(stream) {
+    return new Promise(resolve => {
+        if (!stream.writable || stream.destroyed) {
+            resolve();
+            return;
+        }
+        stream.write('', () => resolve());
+    });
+}
+run().finally(async () => {
+    // @google-cloud/storage's createWriteStream wraps its resumable Upload stream in
+    // duplexify, whose _destroy() calls uploadStream.destroy() without forwarding the
+    // error. Upload#makeRequestStream only aborts its HTTP request on 'error', so an
+    // aborted GCS upload leaves an open socket that keeps Node alive until GCS times
+    // it out (~6 minutes). Exit explicitly once all post-step work and log output have
+    // completed, preserving process.exitCode (e.g. from core.setFailed).
+    await Promise.all([flushStream(process.stdout), flushStream(process.stderr)]);
+    process.exit();
+});
 
