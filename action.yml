@@ -49,7 +49,7 @@ inputs:
     description: Whether to cache the depot's `cache` directory, which holds the LLVM object cache (`objcache`) used by Julia 1.14 and later.
     default: 'true'
   delete-old-caches:
-    description: Whether to delete old caches for the given key.
+    description: Whether to delete old caches for the given key. Currently only supported for the GitHub Actions cache servers.
     default: 'true'
   token:
     description: A GitHub PAT. Requires `repo` scope to enable the deletion of old caches.
