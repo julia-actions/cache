@@ -18,9 +18,9 @@ import { EventEmitter as __WEBPACK_EXTERNAL_MODULE_events_EventEmitter__ } from 
 import { execSync as __WEBPACK_EXTERNAL_MODULE_child_process_execSync__, spawn as __WEBPACK_EXTERNAL_MODULE_child_process_spawn__ } from "child_process";
 import { ok as __WEBPACK_EXTERNAL_MODULE_assert_ok__ } from "assert";
 import { setTimeout as __WEBPACK_EXTERNAL_MODULE_timers_setTimeout__ } from "timers";
+import { URL as __WEBPACK_EXTERNAL_MODULE_url_URL__, fileURLToPath as __WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__ } from "url";
 import { PassThrough as __WEBPACK_EXTERNAL_MODULE_stream_PassThrough__, Readable as __WEBPACK_EXTERNAL_MODULE_stream_Readable__, Transform as __WEBPACK_EXTERNAL_MODULE_stream_Transform__, Writable as __WEBPACK_EXTERNAL_MODULE_stream_Writable__, pipeline as __WEBPACK_EXTERNAL_MODULE_stream_pipeline__ } from "stream";
 import { promisify as __WEBPACK_EXTERNAL_MODULE_util_promisify__ } from "util";
-import { URL as __WEBPACK_EXTERNAL_MODULE_url_URL__, fileURLToPath as __WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__ } from "url";
 import { EOL as __WEBPACK_EXTERNAL_MODULE_node_os_e12349cb_EOL__, default as __WEBPACK_EXTERNAL_MODULE_node_os_e12349cb_default__ } from "node:os";
 import { default as __WEBPACK_EXTERNAL_MODULE_node_process_8d178d73_default__ } from "node:process";
 import { createHmac as __WEBPACK_EXTERNAL_MODULE_node_crypto_803ecaf5_createHmac__ } from "node:crypto";
@@ -65440,8 +65440,328 @@ function getIDToken(aud) {
  */
 
 //# sourceMappingURL=core.js.map
-;// ./node_modules/@actions/glob/lib/internal-glob-options-helper.js
+;// ./src/shared/errors.ts
+function getErrorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
+
+;// ./src/shared/inputs.ts
+
+function getInputs() {
+    const cacheName = getInput('cache-name');
+    const includeMatrix = getInput('include-matrix') === 'true';
+    const depot = getInput('depot');
+    const cacheArtifacts = getInput('cache-artifacts') === 'true';
+    const cachePackages = getInput('cache-packages') === 'true';
+    const cacheRegistries = getInput('cache-registries') === 'true';
+    const cacheCompiled = getInput('cache-compiled') === 'true';
+    const cacheScratchspaces = getInput('cache-scratchspaces') === 'true';
+    const cacheLogs = getInput('cache-logs') === 'true';
+    const cacheObjcache = getInput('cache-objcache') === 'true';
+    const saveAlways = getInput('save-always') === 'true';
+    const keyPrefix = getInput('key-prefix');
+    return {
+        cacheName,
+        includeMatrix,
+        depot,
+        cacheArtifacts,
+        cachePackages,
+        cacheRegistries,
+        cacheCompiled,
+        cacheScratchspaces,
+        cacheLogs,
+        cacheObjcache,
+        saveAlways,
+        keyPrefix,
+    };
+}
+
+;// ./src/shared/restore.ts
+
+
+
+
+async function finishRestore({ cacheRegistries }, { depotPath, registriesPath }, { cacheHit, restoreComplete }) {
+    if (restoreComplete) {
+        saveState('restore-complete', 'true');
+    }
+    setOutput('cache-hit', cacheHit);
+    // Create depot directory if it doesn't exist.
+    // We do this even if the cache wasn't restored, as this signals that this action ran
+    // which other Julia actions to check, e.g.
+    //  https://github.com/julia-actions/julia-buildpkg/pull/41
+    if (!__WEBPACK_EXTERNAL_MODULE_fs_default__.existsSync(depotPath)) {
+        __WEBPACK_EXTERNAL_MODULE_fs_default__.mkdirSync(depotPath, { recursive: true });
+        info(`Created depot directory: ${depotPath}`);
+    }
+    // List depot directory sizes
+    try {
+        await exec('bash', ['-c', `du -shc ${depotPath}/* 2>/dev/null || true`]);
+    }
+    catch (error) {
+        // Ignore errors from du command
+    }
+    // issue https://github.com/julia-actions/cache/issues/110
+    // Pkg may not run `Registry.update()` if a manifest exists, which may exist because of a
+    // `Pkg.dev` call or because one is added to the repo. So be safe and update cached registries here.
+    // Older (~v1.0) versions of julia that don't have `Pkg.Registry.update()` seem to always update registries in
+    // Pkg operations. So this is only necessary for newer julia versions.
+    if (cacheRegistries && __WEBPACK_EXTERNAL_MODULE_fs_default__.existsSync(registriesPath)) {
+        const registriesContent = __WEBPACK_EXTERNAL_MODULE_fs_default__.readdirSync(registriesPath);
+        if (registriesContent.length > 0) {
+            info('Registries directory exists and is non-empty. Updating any registries');
+            try {
+                await exec('julia', ['-e', 'import Pkg; isdefined(Pkg, :Registry) && Pkg.Registry.update();']);
+            }
+            catch (error) {
+                warning(`Failed to update registries: ${getErrorMessage(error)}`);
+            }
+        }
+        else {
+            info('Registries directory does not exist or is empty. Skipping registry update');
+        }
+    }
+}
+
+;// ./src/shared/setup.ts
+
+
+
+function setUpCache({ cacheName, includeMatrix, depot, cacheArtifacts, cachePackages, cacheRegistries, cacheCompiled, cacheScratchspaces, cacheLogs, cacheObjcache, keyPrefix, }) {
+    // Determine depot path
+    let depotPath;
+    if (depot) {
+        depotPath = depot;
+    }
+    else if (process.env.JULIA_DEPOT_PATH) {
+        const delimiter = process.platform === 'win32' ? ';' : ':';
+        depotPath = process.env.JULIA_DEPOT_PATH.split(delimiter)[0];
+    }
+    else {
+        depotPath = '~/.julia';
+    }
+    // Expand ~ to home directory
+    if (depotPath.startsWith('~')) {
+        depotPath = depotPath.replace('~', __WEBPACK_EXTERNAL_MODULE_os_default__.homedir());
+    }
+    // On Windows, replace backslashes with forward slashes
+    if (process.platform === 'win32') {
+        depotPath = depotPath.replace(/\\/g, '/');
+    }
+    info(`Using depot path: ${depotPath}`);
+    setOutput('depot', depotPath);
+    // Build cache paths
+    const cachePaths = [];
+    const artifactsPath = `${depotPath}/artifacts`;
+    const packagesPath = `${depotPath}/packages`;
+    const registriesPath = `${depotPath}/registries`;
+    const compiledPath = `${depotPath}/compiled`;
+    const scratchspacesPath = `${depotPath}/scratchspaces`;
+    const logsPath = `${depotPath}/logs`;
+    const objcachePath = `${depotPath}/cache`;
+    if (cacheArtifacts)
+        cachePaths.push(artifactsPath);
+    if (cachePackages)
+        cachePaths.push(packagesPath);
+    if (cacheRegistries) {
+        if (__WEBPACK_EXTERNAL_MODULE_fs_default__.existsSync(registriesPath)) {
+            warning('Julia depot registries already exist. Skipping restoring of cached registries to avoid potential merge conflicts when updating. Please ensure that `julia-actions/cache` precedes any workflow steps which add registries.');
+        }
+        else {
+            cachePaths.push(registriesPath);
+        }
+    }
+    if (cacheCompiled)
+        cachePaths.push(compiledPath);
+    if (cacheScratchspaces)
+        cachePaths.push(scratchspacesPath);
+    if (cacheLogs)
+        cachePaths.push(logsPath);
+    if (cacheObjcache)
+        cachePaths.push(objcachePath);
+    // Exclude stale pidfiles – they are auto-cleaned but should not be cached.
+    // Each pattern targets only the specific depth where Julia/Pkg places them.
+    // Both .pid and .pidfile extensions are matched for forward-compatibility.
+    // Note: @actions/glob does not support brace expansion, so each
+    // extension needs its own entry.
+    cachePaths.push(`!${depotPath}/artifacts/*.pid`); // Pkg artifact locks
+    cachePaths.push(`!${depotPath}/artifacts/*.pidfile`);
+    cachePaths.push(`!${depotPath}/compiled/v*.*/*.pid`); // Julia base precompile locks (UUID-less packages)
+    cachePaths.push(`!${depotPath}/compiled/v*.*/*.pidfile`);
+    cachePaths.push(`!${depotPath}/compiled/v*.*/*/*.pid`); // Julia base precompile locks (registry packages)
+    cachePaths.push(`!${depotPath}/compiled/v*.*/*/*.pidfile`);
+    cachePaths.push(`!${depotPath}/packages/*/*.pid`); // Pkg package source locks
+    cachePaths.push(`!${depotPath}/packages/*/*.pidfile`);
+    cachePaths.push(`!${depotPath}/registries/*/.pid`); // Pkg registry locks
+    cachePaths.push(`!${depotPath}/registries/*/.pidfile`);
+    cachePaths.push(`!${depotPath}/logs/*.pid`); // Pkg usage file locks
+    cachePaths.push(`!${depotPath}/logs/*.pidfile`);
+    // LMDB reader-lock tables are per-machine state and recreated on open.
+    cachePaths.push(`!${depotPath}/cache/v*.*/*/lock.mdb`); // Julia objcache LMDB lock files
+    setOutput('cache-paths', cachePaths.join('\n'));
+    // Generate cache keys
+    const runnerOS = getInput('_runner-os') || process.env.RUNNER_OS;
+    const matrixJson = getInput('_matrix-json') || 'null';
+    const runId = getInput('_github-run-id') || process.env.GITHUB_RUN_ID;
+    const runAttempt = getInput('_github-run-attempt') || process.env.GITHUB_RUN_ATTEMPT;
+    let matrixKey = '';
+    // `matrix_key` joins all of matrix keys/values (including nested objects) to ensure that concurrent runs each use a unique cache key.
+    // When `matrix` isn't set for the job then `MATRIX_JSON=null`.
+    if (includeMatrix && matrixJson !== 'null') {
+        try {
+            const matrix = JSON.parse(matrixJson);
+            const flattenPaths = (obj, prefix = '') => {
+                const result = [];
+                for (const [key, value] of Object.entries(obj)) {
+                    const newKey = prefix ? `${prefix}-${key}` : key;
+                    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+                        result.push(...flattenPaths(value, newKey));
+                    }
+                    else {
+                        result.push(`${newKey}=${value}`);
+                    }
+                }
+                return result;
+            };
+            matrixKey = flattenPaths(matrix).join(';') + ';';
+        }
+        catch (e) {
+            core_debug(`Failed to parse matrix JSON: ${e}`);
+        }
+    }
+    let restoreKey = `${keyPrefix}${cacheName};os=${runnerOS};${matrixKey}`;
+    // URL encode restricted characters
+    restoreKey = restoreKey.replace(/,/g, '%2C');
+    const key = `${restoreKey}run_id=${runId};run_attempt=${runAttempt}`;
+    setOutput('restore-key', restoreKey);
+    setOutput('cache-key', key);
+    info(`Cache key: ${key}`);
+    info(`Restore key: ${restoreKey}`);
+    return { depotPath, registriesPath, cachePaths, key, restoreKey };
+}
+
+;// ./src/shared/state.ts
 /* unused harmony import specifier */ var core;
+
+function saveSharedState({ cacheRegistries, saveAlways }, { depotPath, cachePaths, key, restoreKey }) {
+    saveState('cache-paths', JSON.stringify(cachePaths));
+    saveState('cache-key', key);
+    saveState('restore-key', restoreKey);
+    saveState('depot', depotPath);
+    saveState('cache-registries', cacheRegistries.toString());
+    saveState('save-always', saveAlways.toString());
+}
+function getSharedPostState() {
+    const cachePathsJson = core.getState('cache-paths');
+    const cacheKey = core.getState('cache-key');
+    const restoreKey = core.getState('restore-key');
+    const saveAlways = core.getState('save-always') === 'true';
+    const cacheMatchedKey = core.getState('cache-matched-key');
+    return { cachePathsJson, cacheKey, restoreKey, saveAlways, cacheMatchedKey };
+}
+
+;// external "url"
+
+;// ./src/gha/delete-old-caches.ts
+/* unused harmony import specifier */ var delete_old_caches_core;
+/* unused harmony import specifier */ var delete_old_caches_exec;
+/* unused harmony import specifier */ var delete_old_caches_path;
+/* unused harmony import specifier */ var delete_old_caches_getErrorMessage;
+
+
+
+
+
+const delete_old_caches_dirname = __WEBPACK_EXTERNAL_MODULE_path_default__.dirname(__WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__(import.meta.url));
+var DeleteOldCachesMode;
+(function (DeleteOldCachesMode) {
+    DeleteOldCachesMode["Disabled"] = "false";
+    DeleteOldCachesMode["Enabled"] = "true";
+    DeleteOldCachesMode["Required"] = "required";
+})(DeleteOldCachesMode || (DeleteOldCachesMode = {}));
+function parseDeleteOldCachesMode(inputValue) {
+    switch (inputValue) {
+        case DeleteOldCachesMode.Disabled:
+        case DeleteOldCachesMode.Enabled:
+        case DeleteOldCachesMode.Required:
+            return inputValue;
+        default:
+            throw new Error(`Invalid value for input 'delete-old-caches': '${inputValue}'. Expected 'true', 'false', or 'required'.`);
+    }
+}
+async function deleteOldCaches(deleteOldCachesMode, { token, repository, ref, defaultBranch }, restoreKey) {
+    const deleteOldCaches = deleteOldCachesMode !== DeleteOldCachesMode.Disabled;
+    const requireOldCacheDeletion = deleteOldCachesMode === DeleteOldCachesMode.Required;
+    // Check if on default branch
+    const isDefaultBranch = ref === `refs/heads/${defaultBranch}`;
+    // Run Pkg.gc() and handle old caches using the Julia script
+    if (deleteOldCaches && !isDefaultBranch) {
+        // GITHUB_ACTION_PATH points to the action root directory
+        // __dirname points to dist/post/ when bundled, so go up two levels to get to root
+        const actionPath = process.env.GITHUB_ACTION_PATH || delete_old_caches_path.resolve(delete_old_caches_dirname, '..', '..');
+        const handleCachesScript = delete_old_caches_path.join(actionPath, 'handle_caches.jl');
+        const allowFailure = (!requireOldCacheDeletion).toString();
+        delete_old_caches_core.info(`Running Pkg.gc() and cleaning up old caches...`);
+        delete_old_caches_core.debug(`Action path: ${actionPath}`);
+        delete_old_caches_core.debug(`Handle caches script: ${handleCachesScript}`);
+        try {
+            await delete_old_caches_exec.exec('julia', [
+                handleCachesScript,
+                'rm',
+                repository,
+                restoreKey,
+                ref,
+                allowFailure
+            ], {
+                env: {
+                    ...process.env,
+                    GH_TOKEN: token
+                }
+            });
+        }
+        catch (error) {
+            if (requireOldCacheDeletion) {
+                delete_old_caches_core.setFailed(`Failed to delete old caches: ${delete_old_caches_getErrorMessage(error)}`);
+                return;
+            }
+            else {
+                delete_old_caches_core.warning(`Failed to delete old caches: ${delete_old_caches_getErrorMessage(error)}`);
+            }
+        }
+    }
+}
+
+;// ./src/gha/inputs.ts
+/* unused harmony import specifier */ var inputs_core;
+
+
+function getGhaInputs() {
+    const deleteOldCachesMode = parseDeleteOldCachesMode(getInput('delete-old-caches'));
+    const token = getInput('token');
+    return { deleteOldCachesMode, token };
+}
+function saveGhaState({ deleteOldCachesMode, token }) {
+    // Get GitHub context from inputs (for post action)
+    const repository = getInput('_github-repository') || process.env.GITHUB_REPOSITORY;
+    const ref = getInput('_github-ref') || process.env.GITHUB_REF;
+    const defaultBranch = getInput('_github-event-repository-default-branch') || 'main';
+    saveState('delete-old-caches', deleteOldCachesMode);
+    saveState('token', token);
+    saveState('repository', repository);
+    saveState('ref', ref);
+    saveState('default-branch', defaultBranch);
+}
+function getGhaPostState() {
+    const deleteOldCachesState = inputs_core.getState('delete-old-caches');
+    const token = inputs_core.getState('token');
+    const repository = inputs_core.getState('repository');
+    const ref = inputs_core.getState('ref');
+    const defaultBranch = inputs_core.getState('default-branch');
+    return { deleteOldCachesState, token, repository, ref, defaultBranch };
+}
+
+;// ./node_modules/@actions/glob/lib/internal-glob-options-helper.js
+/* unused harmony import specifier */ var internal_glob_options_helper_core;
 
 /**
  * Returns a copy with defaults filled in.
@@ -65457,23 +65777,23 @@ function getOptions(copy) {
     if (copy) {
         if (typeof copy.followSymbolicLinks === 'boolean') {
             result.followSymbolicLinks = copy.followSymbolicLinks;
-            core.debug(`followSymbolicLinks '${result.followSymbolicLinks}'`);
+            internal_glob_options_helper_core.debug(`followSymbolicLinks '${result.followSymbolicLinks}'`);
         }
         if (typeof copy.implicitDescendants === 'boolean') {
             result.implicitDescendants = copy.implicitDescendants;
-            core.debug(`implicitDescendants '${result.implicitDescendants}'`);
+            internal_glob_options_helper_core.debug(`implicitDescendants '${result.implicitDescendants}'`);
         }
         if (typeof copy.matchDirectories === 'boolean') {
             result.matchDirectories = copy.matchDirectories;
-            core.debug(`matchDirectories '${result.matchDirectories}'`);
+            internal_glob_options_helper_core.debug(`matchDirectories '${result.matchDirectories}'`);
         }
         if (typeof copy.omitBrokenSymbolicLinks === 'boolean') {
             result.omitBrokenSymbolicLinks = copy.omitBrokenSymbolicLinks;
-            core.debug(`omitBrokenSymbolicLinks '${result.omitBrokenSymbolicLinks}'`);
+            internal_glob_options_helper_core.debug(`omitBrokenSymbolicLinks '${result.omitBrokenSymbolicLinks}'`);
         }
         if (typeof copy.excludeHiddenFiles === 'boolean') {
             result.excludeHiddenFiles = copy.excludeHiddenFiles;
-            core.debug(`excludeHiddenFiles '${result.excludeHiddenFiles}'`);
+            internal_glob_options_helper_core.debug(`excludeHiddenFiles '${result.excludeHiddenFiles}'`);
         }
     }
     return result;
@@ -69653,8 +69973,6 @@ function getRuntimeToken() {
     return token;
 }
 //# sourceMappingURL=cacheUtils.js.map
-;// external "url"
-
 ;// ./node_modules/@typespec/ts-http-runtime/dist/esm/abort-controller/AbortError.js
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
@@ -74281,7 +74599,7 @@ function delay_delay(timeInMs, options) {
  * @param e - Something thrown from a try block
  * @returns The error message or a string of the input
  */
-function getErrorMessage(e) {
+function error_getErrorMessage(e) {
     if (isError(e)) {
         return e.message;
     }
@@ -75029,7 +75347,7 @@ function tryCreateTracingClient() {
         });
     }
     catch (e) {
-        esm_log_logger.warning(`Error when creating the TracingClient: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Error when creating the TracingClient: ${error_getErrorMessage(e)}`);
         return undefined;
     }
 }
@@ -75053,7 +75371,7 @@ function tryCreateSpan(tracingClient, request, spanAttributes) {
         return { span, tracingContext: updatedOptions.tracingOptions.tracingContext };
     }
     catch (e) {
-        esm_log_logger.warning(`Skipping creating a tracing span due to an error: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Skipping creating a tracing span due to an error: ${error_getErrorMessage(e)}`);
         return undefined;
     }
 }
@@ -75069,7 +75387,7 @@ function tryProcessError(span, error) {
         span.end();
     }
     catch (e) {
-        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${error_getErrorMessage(e)}`);
     }
 }
 function tryProcessResponse(span, response) {
@@ -75090,7 +75408,7 @@ function tryProcessResponse(span, response) {
         span.end();
     }
     catch (e) {
-        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${error_getErrorMessage(e)}`);
     }
 }
 //# sourceMappingURL=tracingPolicy.js.map
@@ -94222,7 +94540,7 @@ function storageRetryPolicy(options = {}) {
                         error = e;
                     }
                     else {
-                        storage_common_dist_esm_log_logger.error(`RetryPolicy: Caught error, message: ${getErrorMessage(e)}`);
+                        storage_common_dist_esm_log_logger.error(`RetryPolicy: Caught error, message: ${error_getErrorMessage(e)}`);
                         throw e;
                     }
                 }
@@ -123276,6 +123594,76 @@ function saveCacheV2(paths_1, key_1, options_1) {
     });
 }
 //# sourceMappingURL=cache.js.map
+;// ./src/gha/restore.ts
+
+
+
+async function restoreFromGha({ cachePaths, key, restoreKey }) {
+    let cacheHit = '';
+    let restoreComplete = true;
+    try {
+        const restoredKey = await restoreCache(cachePaths, key, [restoreKey]);
+        if (restoredKey) {
+            cacheHit = restoredKey === key ? 'true' : '';
+            info(`Cache restored from key: ${restoredKey}`);
+            saveState('cache-matched-key', restoredKey);
+        }
+        else {
+            info('No cache found');
+        }
+    }
+    catch (error) {
+        restoreComplete = false;
+        warning(`Failed to restore cache: ${getErrorMessage(error)}`);
+    }
+    return { cacheHit, restoreComplete };
+}
+
+;// ./src/gcp/compression.ts
+
+function isZstdAvailable() {
+    try {
+        __WEBPACK_EXTERNAL_MODULE_child_process_execSync__('zstd --version', { stdio: 'ignore' });
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function parseGcpCompressionInput(inputVal) {
+    if (!inputVal || inputVal.trim() === '') {
+        return 'zstd';
+    }
+    const val = inputVal.trim().toLowerCase();
+    if (val === 'zstd' || val === 'gzip') {
+        return val;
+    }
+    throw new Error(`Invalid compression value for input 'gcp-compression': '${inputVal}'. Expected 'zstd' or 'gzip'.`);
+}
+
+;// ./src/gcp/inputs.ts
+/* unused harmony import specifier */ var gcp_inputs_core;
+
+
+function getGcpInputs() {
+    const gcpBucket = getInput('gcp-bucket');
+    const gcpCompression = parseGcpCompressionInput(getInput('gcp-compression'));
+    if (gcpBucket && gcpCompression === 'zstd' && !isZstdAvailable()) {
+        throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
+    }
+    return { gcpBucket, gcpCompression };
+}
+function saveGcpState({ gcpBucket, gcpCompression }) {
+    saveState('gcp-bucket', gcpBucket);
+    saveState('gcp-compression', gcpCompression);
+}
+function getGcpPostState() {
+    const gcpBucket = gcp_inputs_core.getState('gcp-bucket');
+    const gcpCompression = gcp_inputs_core.getState('gcp-compression');
+    const useZstd = gcpCompression === 'zstd';
+    return { gcpBucket, useZstd };
+}
+
 ;// external "stream/promises"
 
 // EXTERNAL MODULE: ./node_modules/google-auth-library/build/src/index.js
@@ -139029,95 +139417,11 @@ class TransferManager {
 
 
 
-;// ./src/delete-old-caches.ts
-var DeleteOldCachesMode;
-(function (DeleteOldCachesMode) {
-    DeleteOldCachesMode["Disabled"] = "false";
-    DeleteOldCachesMode["Enabled"] = "true";
-    DeleteOldCachesMode["Required"] = "required";
-})(DeleteOldCachesMode || (DeleteOldCachesMode = {}));
-function parseDeleteOldCachesMode(inputValue) {
-    switch (inputValue) {
-        case DeleteOldCachesMode.Disabled:
-        case DeleteOldCachesMode.Enabled:
-        case DeleteOldCachesMode.Required:
-            return inputValue;
-        default:
-            throw new Error(`Invalid value for input 'delete-old-caches': '${inputValue}'. Expected 'true', 'false', or 'required'.`);
-    }
-}
-
-;// ./src/main.ts
+;// ./src/gcp/staging.ts
 
 
 
 
-
-
-
-
-
-
-function main_getErrorMessage(error) {
-    return error instanceof Error ? error.message : String(error);
-}
-function isZstdAvailable() {
-    try {
-        __WEBPACK_EXTERNAL_MODULE_child_process_execSync__('zstd --version', { stdio: 'ignore' });
-        return true;
-    }
-    catch {
-        return false;
-    }
-}
-function parseGcpCompressionInput(inputVal) {
-    if (!inputVal || inputVal.trim() === '') {
-        return 'zstd';
-    }
-    const val = inputVal.trim().toLowerCase();
-    if (val === 'zstd' || val === 'gzip') {
-        return val;
-    }
-    throw new Error(`Invalid compression value for input 'gcp-compression': '${inputVal}'. Expected 'zstd' or 'gzip'.`);
-}
-// Resolves once the child process has exited with status 0.
-function exited(proc, name) {
-    return new Promise((resolve, reject) => {
-        proc.on('error', reject);
-        proc.on('close', (code, signal) => {
-            if (code === 0)
-                resolve();
-            else
-                reject(new Error(`${name} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}`));
-        });
-    });
-}
-// Streams a Google Cloud Storage archive through the decompressor and tar into cwd.
-// Settles only once the download and both processes have all finished, in whatever
-// order: tar exits 0 on an archive cut at a member boundary, so its exit alone does
-// not show that the whole archive arrived.
-async function streamGcsRestore({ inStream, useZstd, cwd }) {
-    const decompressCmd = useZstd ? 'zstd' : 'gzip';
-    const decompressProc = __WEBPACK_EXTERNAL_MODULE_child_process_spawn__(decompressCmd, ['-d', '-c'], { stdio: ['pipe', 'pipe', 'inherit'] });
-    const tarProc = __WEBPACK_EXTERNAL_MODULE_child_process_spawn__('tar', ['-xf', '-'], { cwd, stdio: ['pipe', 'inherit', 'inherit'] });
-    let firstError;
-    const fail = (error) => {
-        if (firstError === undefined) {
-            firstError = error;
-            inStream.destroy();
-            decompressProc.kill();
-            tarProc.kill();
-        }
-    };
-    await Promise.all([
-        __WEBPACK_EXTERNAL_MODULE_stream_promises_5f57d7d0_pipeline__(inStream, decompressProc.stdin),
-        __WEBPACK_EXTERNAL_MODULE_stream_promises_5f57d7d0_pipeline__(decompressProc.stdout, tarProc.stdin),
-        exited(decompressProc, decompressCmd),
-        exited(tarProc, 'tar extraction'),
-    ].map(p => p.catch(fail)));
-    if (firstError !== undefined)
-        throw firstError;
-}
 function lstatOrUndefined(p) {
     try {
         return __WEBPACK_EXTERNAL_MODULE_fs_default__.lstatSync(p);
@@ -139192,305 +139496,175 @@ function removeStaleStagingDirs(depotPath) {
             info(`Removed stale restore staging directory ${dir}`);
         }
         catch (error) {
-            core_debug(`Could not remove stale restore staging directory ${dir}: ${main_getErrorMessage(error)}`);
+            core_debug(`Could not remove stale restore staging directory ${dir}: ${getErrorMessage(error)}`);
         }
     }
 }
-async function run() {
+
+;// ./src/gcp/restore.ts
+
+
+
+
+
+
+
+
+// Resolves once the child process has exited with status 0.
+function exited(proc, name) {
+    return new Promise((resolve, reject) => {
+        proc.on('error', reject);
+        proc.on('close', (code, signal) => {
+            if (code === 0)
+                resolve();
+            else
+                reject(new Error(`${name} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}`));
+        });
+    });
+}
+// Streams a Google Cloud Storage archive through the decompressor and tar into cwd.
+// Settles only once the download and both processes have all finished, in whatever
+// order: tar exits 0 on an archive cut at a member boundary, so its exit alone does
+// not show that the whole archive arrived.
+async function streamGcsRestore({ inStream, useZstd, cwd }) {
+    const decompressCmd = useZstd ? 'zstd' : 'gzip';
+    const decompressProc = __WEBPACK_EXTERNAL_MODULE_child_process_spawn__(decompressCmd, ['-d', '-c'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const tarProc = __WEBPACK_EXTERNAL_MODULE_child_process_spawn__('tar', ['-xf', '-'], { cwd, stdio: ['pipe', 'inherit', 'inherit'] });
+    let firstError;
+    const fail = (error) => {
+        if (firstError === undefined) {
+            firstError = error;
+            inStream.destroy();
+            decompressProc.kill();
+            tarProc.kill();
+        }
+    };
+    await Promise.all([
+        __WEBPACK_EXTERNAL_MODULE_stream_promises_5f57d7d0_pipeline__(inStream, decompressProc.stdin),
+        __WEBPACK_EXTERNAL_MODULE_stream_promises_5f57d7d0_pipeline__(decompressProc.stdout, tarProc.stdin),
+        exited(decompressProc, decompressCmd),
+        exited(tarProc, 'tar extraction'),
+    ].map(p => p.catch(fail)));
+    if (firstError !== undefined)
+        throw firstError;
+}
+async function restoreFromGcs({ depotPath, cachePaths, key, restoreKey }, { gcpBucket, gcpCompression }) {
+    let cacheHit = '';
+    let restoreComplete = true;
     try {
-        // Get inputs
-        const cacheName = getInput('cache-name');
-        const includeMatrix = getInput('include-matrix') === 'true';
-        const depot = getInput('depot');
-        const cacheArtifacts = getInput('cache-artifacts') === 'true';
-        const cachePackages = getInput('cache-packages') === 'true';
-        const cacheRegistries = getInput('cache-registries') === 'true';
-        const cacheCompiled = getInput('cache-compiled') === 'true';
-        const cacheScratchspaces = getInput('cache-scratchspaces') === 'true';
-        const cacheLogs = getInput('cache-logs') === 'true';
-        const cacheObjcache = getInput('cache-objcache') === 'true';
-        const deleteOldCachesMode = parseDeleteOldCachesMode(getInput('delete-old-caches'));
-        const token = getInput('token');
-        const saveAlways = getInput('save-always') === 'true';
-        const gcpBucket = getInput('gcp-bucket');
-        const gcpCompression = parseGcpCompressionInput(getInput('gcp-compression'));
-        const keyPrefix = getInput('key-prefix');
-        if (gcpBucket && gcpCompression === 'zstd' && !isZstdAvailable()) {
-            throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
-        }
-        // Determine depot path
-        let depotPath;
-        if (depot) {
-            depotPath = depot;
-        }
-        else if (process.env.JULIA_DEPOT_PATH) {
-            const delimiter = process.platform === 'win32' ? ';' : ':';
-            depotPath = process.env.JULIA_DEPOT_PATH.split(delimiter)[0];
+        const storage = new Storage();
+        const bucket = storage.bucket(gcpBucket);
+        const useZstd = gcpCompression === 'zstd';
+        const ext = useZstd ? '.tar.zst' : '.tar.gz';
+        let restoredKey = '';
+        const exactFile = bucket.file(`${key}${ext}`);
+        const [exactExists] = await exactFile.exists();
+        let fileToStream = null;
+        if (exactExists) {
+            fileToStream = exactFile;
+            restoredKey = key;
         }
         else {
-            depotPath = '~/.julia';
-        }
-        // Expand ~ to home directory
-        if (depotPath.startsWith('~')) {
-            depotPath = depotPath.replace('~', __WEBPACK_EXTERNAL_MODULE_os_default__.homedir());
-        }
-        // On Windows, replace backslashes with forward slashes
-        if (process.platform === 'win32') {
-            depotPath = depotPath.replace(/\\/g, '/');
-        }
-        info(`Using depot path: ${depotPath}`);
-        setOutput('depot', depotPath);
-        // Build cache paths
-        const cachePaths = [];
-        const artifactsPath = `${depotPath}/artifacts`;
-        const packagesPath = `${depotPath}/packages`;
-        const registriesPath = `${depotPath}/registries`;
-        const compiledPath = `${depotPath}/compiled`;
-        const scratchspacesPath = `${depotPath}/scratchspaces`;
-        const logsPath = `${depotPath}/logs`;
-        const objcachePath = `${depotPath}/cache`;
-        if (cacheArtifacts)
-            cachePaths.push(artifactsPath);
-        if (cachePackages)
-            cachePaths.push(packagesPath);
-        if (cacheRegistries) {
-            if (__WEBPACK_EXTERNAL_MODULE_fs_default__.existsSync(registriesPath)) {
-                warning('Julia depot registries already exist. Skipping restoring of cached registries to avoid potential merge conflicts when updating. Please ensure that `julia-actions/cache` precedes any workflow steps which add registries.');
-            }
-            else {
-                cachePaths.push(registriesPath);
+            const restoreFile = bucket.file(`${restoreKey}${ext}`);
+            const [restoreExists] = await restoreFile.exists();
+            if (restoreExists) {
+                fileToStream = restoreFile;
+                restoredKey = restoreKey;
             }
         }
-        if (cacheCompiled)
-            cachePaths.push(compiledPath);
-        if (cacheScratchspaces)
-            cachePaths.push(scratchspacesPath);
-        if (cacheLogs)
-            cachePaths.push(logsPath);
-        if (cacheObjcache)
-            cachePaths.push(objcachePath);
-        // Exclude stale pidfiles – they are auto-cleaned but should not be cached.
-        // Each pattern targets only the specific depth where Julia/Pkg places them.
-        // Both .pid and .pidfile extensions are matched for forward-compatibility.
-        // Note: @actions/glob does not support brace expansion, so each
-        // extension needs its own entry.
-        cachePaths.push(`!${depotPath}/artifacts/*.pid`); // Pkg artifact locks
-        cachePaths.push(`!${depotPath}/artifacts/*.pidfile`);
-        cachePaths.push(`!${depotPath}/compiled/v*.*/*.pid`); // Julia base precompile locks (UUID-less packages)
-        cachePaths.push(`!${depotPath}/compiled/v*.*/*.pidfile`);
-        cachePaths.push(`!${depotPath}/compiled/v*.*/*/*.pid`); // Julia base precompile locks (registry packages)
-        cachePaths.push(`!${depotPath}/compiled/v*.*/*/*.pidfile`);
-        cachePaths.push(`!${depotPath}/packages/*/*.pid`); // Pkg package source locks
-        cachePaths.push(`!${depotPath}/packages/*/*.pidfile`);
-        cachePaths.push(`!${depotPath}/registries/*/.pid`); // Pkg registry locks
-        cachePaths.push(`!${depotPath}/registries/*/.pidfile`);
-        cachePaths.push(`!${depotPath}/logs/*.pid`); // Pkg usage file locks
-        cachePaths.push(`!${depotPath}/logs/*.pidfile`);
-        // LMDB reader-lock tables are per-machine state and recreated on open.
-        cachePaths.push(`!${depotPath}/cache/v*.*/*/lock.mdb`); // Julia objcache LMDB lock files
-        setOutput('cache-paths', cachePaths.join('\n'));
-        // Generate cache keys
-        const runnerOS = getInput('_runner-os') || process.env.RUNNER_OS;
-        const matrixJson = getInput('_matrix-json') || 'null';
-        const runId = getInput('_github-run-id') || process.env.GITHUB_RUN_ID;
-        const runAttempt = getInput('_github-run-attempt') || process.env.GITHUB_RUN_ATTEMPT;
-        let matrixKey = '';
-        // `matrix_key` joins all of matrix keys/values (including nested objects) to ensure that concurrent runs each use a unique cache key.
-        // When `matrix` isn't set for the job then `MATRIX_JSON=null`.
-        if (includeMatrix && matrixJson !== 'null') {
-            try {
-                const matrix = JSON.parse(matrixJson);
-                const flattenPaths = (obj, prefix = '') => {
-                    const result = [];
-                    for (const [key, value] of Object.entries(obj)) {
-                        const newKey = prefix ? `${prefix}-${key}` : key;
-                        if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-                            result.push(...flattenPaths(value, newKey));
-                        }
-                        else {
-                            result.push(`${newKey}=${value}`);
-                        }
-                    }
-                    return result;
-                };
-                matrixKey = flattenPaths(matrix).join(';') + ';';
-            }
-            catch (e) {
-                core_debug(`Failed to parse matrix JSON: ${e}`);
-            }
-        }
-        let restoreKey = `${keyPrefix}${cacheName};os=${runnerOS};${matrixKey}`;
-        // URL encode restricted characters
-        restoreKey = restoreKey.replace(/,/g, '%2C');
-        const key = `${restoreKey}run_id=${runId};run_attempt=${runAttempt}`;
-        setOutput('restore-key', restoreKey);
-        setOutput('cache-key', key);
-        info(`Cache key: ${key}`);
-        info(`Restore key: ${restoreKey}`);
-        // Get GitHub context from inputs (for post action)
-        const repository = getInput('_github-repository') || process.env.GITHUB_REPOSITORY;
-        const ref = getInput('_github-ref') || process.env.GITHUB_REF;
-        const defaultBranch = getInput('_github-event-repository-default-branch') || 'main';
-        // Save state for post action
-        saveState('cache-paths', JSON.stringify(cachePaths));
-        saveState('cache-key', key);
-        saveState('restore-key', restoreKey);
-        saveState('depot', depotPath);
-        saveState('cache-registries', cacheRegistries.toString());
-        saveState('delete-old-caches', deleteOldCachesMode);
-        saveState('token', token);
-        saveState('save-always', saveAlways.toString());
-        saveState('repository', repository);
-        saveState('ref', ref);
-        saveState('default-branch', defaultBranch);
-        saveState('gcp-bucket', gcpBucket);
-        saveState('gcp-compression', gcpCompression);
-        // Restore cache
-        let cacheHit = '';
-        // Whether the depot is in a consistent state, i.e., the restore either completed or
-        // did not start. Only then may the post step save it: if restoring failed, or if the job
-        // gets cancelled while restoring, the depot may contain partially extracted files, and
-        // saving it would poison the cache for later runs.
-        let restoreComplete = true;
-        if (cachePaths.length > 0) {
-            if (gcpBucket) {
-                try {
-                    const storage = new Storage();
-                    const bucket = storage.bucket(gcpBucket);
-                    const useZstd = gcpCompression === 'zstd';
-                    const ext = useZstd ? '.tar.zst' : '.tar.gz';
-                    let restoredKey = '';
-                    const exactFile = bucket.file(`${key}${ext}`);
-                    const [exactExists] = await exactFile.exists();
-                    let fileToStream = null;
-                    if (exactExists) {
-                        fileToStream = exactFile;
-                        restoredKey = key;
-                    }
-                    else {
-                        const restoreFile = bucket.file(`${restoreKey}${ext}`);
-                        const [restoreExists] = await restoreFile.exists();
-                        if (restoreExists) {
-                            fileToStream = restoreFile;
-                            restoredKey = restoreKey;
-                        }
-                    }
-                    if (restoredKey && fileToStream) {
-                        info(`Restoring cache from GCS key: ${restoredKey}`);
-                        // The archive holds the cache paths relative to the filesystem root.
-                        const root = process.platform === 'win32' ? depotPath.split(':')[0] + ':/' : '/';
-                        // Unpack into a staging directory inside the depot (so it is on the same
-                        // filesystem) and only move the cache paths into place once the whole archive
-                        // has arrived, so a broken stream leaves the depot as it was. If moving fails
-                        // part-way, restoreComplete stops the post step from saving the depot.
-                        __WEBPACK_EXTERNAL_MODULE_fs_default__.mkdirSync(depotPath, { recursive: true });
-                        removeStaleStagingDirs(depotPath);
-                        const staging = __WEBPACK_EXTERNAL_MODULE_fs_default__.mkdtempSync(__WEBPACK_EXTERNAL_MODULE_path_default__.join(depotPath, STAGING_PREFIX));
-                        let restoredPaths = 0;
-                        try {
-                            const inStream = fileToStream.createReadStream();
-                            await streamGcsRestore({ inStream, useZstd, cwd: staging });
-                            for (const p of cachePaths) {
-                                if (p.startsWith('!'))
-                                    continue;
-                                const unpacked = __WEBPACK_EXTERNAL_MODULE_path_default__.join(staging, __WEBPACK_EXTERNAL_MODULE_path_default__.relative(root, p));
-                                if (lstatOrUndefined(unpacked) === undefined)
-                                    continue;
-                                try {
-                                    moveInto(unpacked, followDirSymlink(p));
-                                }
-                                catch (error) {
-                                    throw new Error(`moving the restored ${p} into place failed, so the depot may be partially restored: ${main_getErrorMessage(error)}`);
-                                }
-                                restoredPaths++;
-                            }
-                        }
-                        finally {
-                            try {
-                                __WEBPACK_EXTERNAL_MODULE_fs_default__.rmSync(staging, { recursive: true, force: true });
-                            }
-                            catch (error) {
-                                warning(`Could not remove restore staging directory ${staging}: ${main_getErrorMessage(error)}`);
-                            }
-                        }
-                        if (restoredPaths > 0) {
-                            cacheHit = restoredKey === key ? 'true' : '';
-                            info(`Cache restored from GCS key: ${restoredKey}`);
-                            saveState('cache-matched-key', restoredKey);
-                        }
-                        else {
-                            warning(`The cache at GCS key ${restoredKey} contains none of the cache paths, so nothing was restored. It may have been saved with a different depot path.`);
-                        }
-                    }
-                    else {
-                        info('No cache found in GCS');
-                    }
-                }
-                catch (error) {
-                    restoreComplete = false;
-                    warning(`Failed to restore cache from GCS: ${main_getErrorMessage(error)}`);
-                }
-            }
-            else {
-                try {
-                    const restoredKey = await restoreCache(cachePaths, key, [restoreKey]);
-                    if (restoredKey) {
-                        cacheHit = restoredKey === key ? 'true' : '';
-                        info(`Cache restored from key: ${restoredKey}`);
-                        saveState('cache-matched-key', restoredKey);
-                    }
-                    else {
-                        info('No cache found');
-                    }
-                }
-                catch (error) {
-                    restoreComplete = false;
-                    warning(`Failed to restore cache: ${main_getErrorMessage(error)}`);
-                }
-            }
-        }
-        if (restoreComplete) {
-            saveState('restore-complete', 'true');
-        }
-        setOutput('cache-hit', cacheHit);
-        // Create depot directory if it doesn't exist.
-        // We do this even if the cache wasn't restored, as this signals that this action ran
-        // which other Julia actions to check, e.g.
-        //  https://github.com/julia-actions/julia-buildpkg/pull/41
-        if (!__WEBPACK_EXTERNAL_MODULE_fs_default__.existsSync(depotPath)) {
+        if (restoredKey && fileToStream) {
+            info(`Restoring cache from GCS key: ${restoredKey}`);
+            // The archive holds the cache paths relative to the filesystem root.
+            const root = process.platform === 'win32' ? depotPath.split(':')[0] + ':/' : '/';
+            // Unpack into a staging directory inside the depot (so it is on the same
+            // filesystem) and only move the cache paths into place once the whole archive
+            // has arrived, so a broken stream leaves the depot as it was. If moving fails
+            // part-way, restoreComplete stops the post step from saving the depot.
             __WEBPACK_EXTERNAL_MODULE_fs_default__.mkdirSync(depotPath, { recursive: true });
-            info(`Created depot directory: ${depotPath}`);
-        }
-        // List depot directory sizes
-        try {
-            await exec('bash', ['-c', `du -shc ${depotPath}/* 2>/dev/null || true`]);
-        }
-        catch (error) {
-            // Ignore errors from du command
-        }
-        // issue https://github.com/julia-actions/cache/issues/110
-        // Pkg may not run `Registry.update()` if a manifest exists, which may exist because of a
-        // `Pkg.dev` call or because one is added to the repo. So be safe and update cached registries here.
-        // Older (~v1.0) versions of julia that don't have `Pkg.Registry.update()` seem to always update registries in
-        // Pkg operations. So this is only necessary for newer julia versions.
-        if (cacheRegistries && __WEBPACK_EXTERNAL_MODULE_fs_default__.existsSync(registriesPath)) {
-            const registriesContent = __WEBPACK_EXTERNAL_MODULE_fs_default__.readdirSync(registriesPath);
-            if (registriesContent.length > 0) {
-                info('Registries directory exists and is non-empty. Updating any registries');
+            removeStaleStagingDirs(depotPath);
+            const staging = __WEBPACK_EXTERNAL_MODULE_fs_default__.mkdtempSync(__WEBPACK_EXTERNAL_MODULE_path_default__.join(depotPath, STAGING_PREFIX));
+            let restoredPaths = 0;
+            try {
+                const inStream = fileToStream.createReadStream();
+                await streamGcsRestore({ inStream, useZstd, cwd: staging });
+                for (const p of cachePaths) {
+                    if (p.startsWith('!'))
+                        continue;
+                    const unpacked = __WEBPACK_EXTERNAL_MODULE_path_default__.join(staging, __WEBPACK_EXTERNAL_MODULE_path_default__.relative(root, p));
+                    if (lstatOrUndefined(unpacked) === undefined)
+                        continue;
+                    try {
+                        moveInto(unpacked, followDirSymlink(p));
+                    }
+                    catch (error) {
+                        throw new Error(`moving the restored ${p} into place failed, so the depot may be partially restored: ${getErrorMessage(error)}`);
+                    }
+                    restoredPaths++;
+                }
+            }
+            finally {
                 try {
-                    await exec('julia', ['-e', 'import Pkg; isdefined(Pkg, :Registry) && Pkg.Registry.update();']);
+                    __WEBPACK_EXTERNAL_MODULE_fs_default__.rmSync(staging, { recursive: true, force: true });
                 }
                 catch (error) {
-                    warning(`Failed to update registries: ${main_getErrorMessage(error)}`);
+                    warning(`Could not remove restore staging directory ${staging}: ${getErrorMessage(error)}`);
                 }
             }
-            else {
-                info('Registries directory does not exist or is empty. Skipping registry update');
+            if (restoredPaths > 0) {
+                cacheHit = restoredKey === key ? 'true' : '';
+                info(`Cache restored from GCS key: ${restoredKey}`);
+                saveState('cache-matched-key', restoredKey);
             }
+            else {
+                warning(`The cache at GCS key ${restoredKey} contains none of the cache paths, so nothing was restored. It may have been saved with a different depot path.`);
+            }
+        }
+        else {
+            info('No cache found in GCS');
         }
     }
     catch (error) {
-        setFailed(main_getErrorMessage(error));
+        restoreComplete = false;
+        warning(`Failed to restore cache from GCS: ${getErrorMessage(error)}`);
+    }
+    return { cacheHit, restoreComplete };
+}
+
+;// ./src/main.ts
+
+
+
+
+
+
+
+
+
+
+async function run() {
+    try {
+        const inputs = getInputs();
+        const ghaInputs = getGhaInputs();
+        const gcpInputs = getGcpInputs();
+        const setup = setUpCache(inputs);
+        // Save state for post action
+        saveSharedState(inputs, setup);
+        saveGhaState(ghaInputs);
+        saveGcpState(gcpInputs);
+        // Restore cache
+        let result = { cacheHit: '', restoreComplete: true };
+        if (setup.cachePaths.length > 0) {
+            if (gcpInputs.gcpBucket) {
+                result = await restoreFromGcs(setup, gcpInputs);
+            }
+            else {
+                result = await restoreFromGha(setup);
+            }
+        }
+        await finishRestore(inputs, setup, result);
+    }
+    catch (error) {
+        setFailed(getErrorMessage(error));
     }
 }
 run();
