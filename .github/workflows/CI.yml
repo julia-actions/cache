@@ -66,7 +66,7 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macOS-latest
+          # - macOS-latest # TODO: Uncomment this line (https://github.com/julia-actions/cache/issues/299)
         exclude:
           # Test Julia "1.0" on Linux only
           - version: "1.0"
@@ -124,7 +124,7 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macOS-latest
+          # - macOS-latest # TODO: Uncomment this line (https://github.com/julia-actions/cache/issues/299)
         exclude:
           # Test Julia "1.0" on Linux only
           - version: "1.0"
