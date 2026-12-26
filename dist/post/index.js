@@ -18,9 +18,9 @@ import { EventEmitter as __WEBPACK_EXTERNAL_MODULE_events_EventEmitter__ } from 
 import { execSync as __WEBPACK_EXTERNAL_MODULE_child_process_execSync__, spawn as __WEBPACK_EXTERNAL_MODULE_child_process_spawn__ } from "child_process";
 import { default as __WEBPACK_EXTERNAL_MODULE_assert_default__, ok as __WEBPACK_EXTERNAL_MODULE_assert_ok__ } from "assert";
 import { setTimeout as __WEBPACK_EXTERNAL_MODULE_timers_setTimeout__ } from "timers";
+import { URL as __WEBPACK_EXTERNAL_MODULE_url_URL__, fileURLToPath as __WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__ } from "url";
 import { PassThrough as __WEBPACK_EXTERNAL_MODULE_stream_PassThrough__, Readable as __WEBPACK_EXTERNAL_MODULE_stream_Readable__, Transform as __WEBPACK_EXTERNAL_MODULE_stream_Transform__, Writable as __WEBPACK_EXTERNAL_MODULE_stream_Writable__, pipeline as __WEBPACK_EXTERNAL_MODULE_stream_pipeline__ } from "stream";
 import { promisify as __WEBPACK_EXTERNAL_MODULE_util_promisify__ } from "util";
-import { URL as __WEBPACK_EXTERNAL_MODULE_url_URL__, fileURLToPath as __WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__ } from "url";
 import { EOL as __WEBPACK_EXTERNAL_MODULE_node_os_e12349cb_EOL__, default as __WEBPACK_EXTERNAL_MODULE_node_os_e12349cb_default__ } from "node:os";
 import { default as __WEBPACK_EXTERNAL_MODULE_node_process_8d178d73_default__ } from "node:process";
 import { createHmac as __WEBPACK_EXTERNAL_MODULE_node_crypto_803ecaf5_createHmac__ } from "node:crypto";
@@ -65444,6 +65444,163 @@ function getIDToken(aud) {
  */
 
 //# sourceMappingURL=core.js.map
+;// ./src/shared/errors.ts
+function getErrorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
+
+;// ./src/shared/save.ts
+
+function hasCompleteRestore({ cachePathsJson, cacheKey }) {
+    if (!cachePathsJson || !cacheKey) {
+        info('No cache state found. Skipping post action.');
+        return false;
+    }
+    // Never save a depot that may contain a partially restored cache, e.g., because the
+    // job was cancelled while restoring. That would poison the cache for later runs.
+    if (getState('restore-complete') !== 'true') {
+        info('Restoring the cache did not complete. Skipping cache save.');
+        return false;
+    }
+    return true;
+}
+function shouldSaveCache({ cacheKey, saveAlways, cacheMatchedKey }) {
+    // Determine if we should save the cache
+    // - If saveAlways is true, save regardless of job status
+    // - Otherwise, only save if the job succeeded
+    // Get job status from input (evaluated at post-step time)
+    const jobStatus = getInput('_job-status') || 'success';
+    info(`Job status: ${jobStatus}, save-always: ${saveAlways}`);
+    const shouldSave = saveAlways || jobStatus === 'success';
+    if (!shouldSave) {
+        info('Job failed and save-always is not enabled. Skipping cache save.');
+        return false;
+    }
+    // Don't save if we got an exact cache hit (cache is already up to date)
+    if (cacheMatchedKey === cacheKey) {
+        info('Cache hit occurred on the exact key, not saving cache.');
+        return false;
+    }
+    return true;
+}
+
+;// ./src/shared/state.ts
+/* unused harmony import specifier */ var core;
+
+function saveSharedState({ cacheRegistries, saveAlways }, { depotPath, cachePaths, key, restoreKey }) {
+    core.saveState('cache-paths', JSON.stringify(cachePaths));
+    core.saveState('cache-key', key);
+    core.saveState('restore-key', restoreKey);
+    core.saveState('depot', depotPath);
+    core.saveState('cache-registries', cacheRegistries.toString());
+    core.saveState('save-always', saveAlways.toString());
+}
+function getSharedPostState() {
+    const cachePathsJson = getState('cache-paths');
+    const cacheKey = getState('cache-key');
+    const restoreKey = getState('restore-key');
+    const saveAlways = getState('save-always') === 'true';
+    const cacheMatchedKey = getState('cache-matched-key');
+    return { cachePathsJson, cacheKey, restoreKey, saveAlways, cacheMatchedKey };
+}
+
+;// external "url"
+
+;// ./src/gha/delete-old-caches.ts
+
+
+
+
+
+const delete_old_caches_dirname = __WEBPACK_EXTERNAL_MODULE_path_default__.dirname(__WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__(import.meta.url));
+var DeleteOldCachesMode;
+(function (DeleteOldCachesMode) {
+    DeleteOldCachesMode["Disabled"] = "false";
+    DeleteOldCachesMode["Enabled"] = "true";
+    DeleteOldCachesMode["Required"] = "required";
+})(DeleteOldCachesMode || (DeleteOldCachesMode = {}));
+function parseDeleteOldCachesMode(inputValue) {
+    switch (inputValue) {
+        case DeleteOldCachesMode.Disabled:
+        case DeleteOldCachesMode.Enabled:
+        case DeleteOldCachesMode.Required:
+            return inputValue;
+        default:
+            throw new Error(`Invalid value for input 'delete-old-caches': '${inputValue}'. Expected 'true', 'false', or 'required'.`);
+    }
+}
+async function deleteOldCaches(deleteOldCachesMode, { token, repository, ref, defaultBranch }, restoreKey) {
+    const deleteOldCaches = deleteOldCachesMode !== DeleteOldCachesMode.Disabled;
+    const requireOldCacheDeletion = deleteOldCachesMode === DeleteOldCachesMode.Required;
+    // Check if on default branch
+    const isDefaultBranch = ref === `refs/heads/${defaultBranch}`;
+    // Run Pkg.gc() and handle old caches using the Julia script
+    if (deleteOldCaches && !isDefaultBranch) {
+        // GITHUB_ACTION_PATH points to the action root directory
+        // __dirname points to dist/post/ when bundled, so go up two levels to get to root
+        const actionPath = process.env.GITHUB_ACTION_PATH || __WEBPACK_EXTERNAL_MODULE_path_default__.resolve(delete_old_caches_dirname, '..', '..');
+        const handleCachesScript = __WEBPACK_EXTERNAL_MODULE_path_default__.join(actionPath, 'handle_caches.jl');
+        const allowFailure = (!requireOldCacheDeletion).toString();
+        info(`Running Pkg.gc() and cleaning up old caches...`);
+        core_debug(`Action path: ${actionPath}`);
+        core_debug(`Handle caches script: ${handleCachesScript}`);
+        try {
+            await exec('julia', [
+                handleCachesScript,
+                'rm',
+                repository,
+                restoreKey,
+                ref,
+                allowFailure
+            ], {
+                env: {
+                    ...process.env,
+                    GH_TOKEN: token
+                }
+            });
+        }
+        catch (error) {
+            if (requireOldCacheDeletion) {
+                setFailed(`Failed to delete old caches: ${getErrorMessage(error)}`);
+                return;
+            }
+            else {
+                warning(`Failed to delete old caches: ${getErrorMessage(error)}`);
+            }
+        }
+    }
+}
+
+;// ./src/gha/inputs.ts
+/* unused harmony import specifier */ var inputs_core;
+/* unused harmony import specifier */ var inputs_parseDeleteOldCachesMode;
+
+
+function getGhaInputs() {
+    const deleteOldCachesMode = inputs_parseDeleteOldCachesMode(inputs_core.getInput('delete-old-caches'));
+    const token = inputs_core.getInput('token');
+    return { deleteOldCachesMode, token };
+}
+function saveGhaState({ deleteOldCachesMode, token }) {
+    // Get GitHub context from inputs (for post action)
+    const repository = inputs_core.getInput('_github-repository') || process.env.GITHUB_REPOSITORY;
+    const ref = inputs_core.getInput('_github-ref') || process.env.GITHUB_REF;
+    const defaultBranch = inputs_core.getInput('_github-event-repository-default-branch') || 'main';
+    inputs_core.saveState('delete-old-caches', deleteOldCachesMode);
+    inputs_core.saveState('token', token);
+    inputs_core.saveState('repository', repository);
+    inputs_core.saveState('ref', ref);
+    inputs_core.saveState('default-branch', defaultBranch);
+}
+function getGhaPostState() {
+    const deleteOldCachesState = getState('delete-old-caches');
+    const token = getState('token');
+    const repository = getState('repository');
+    const ref = getState('ref');
+    const defaultBranch = getState('default-branch');
+    return { deleteOldCachesState, token, repository, ref, defaultBranch };
+}
+
 ;// ./node_modules/@actions/glob/lib/internal-glob-options-helper.js
 
 /**
@@ -69291,7 +69448,7 @@ class DefaultGlobber {
 
 ;// ./node_modules/@actions/glob/lib/internal-hash-files.js
 /* unused harmony import specifier */ var internal_hash_files_crypto;
-/* unused harmony import specifier */ var core;
+/* unused harmony import specifier */ var internal_hash_files_core;
 /* unused harmony import specifier */ var internal_hash_files_fs;
 /* unused harmony import specifier */ var stream;
 /* unused harmony import specifier */ var util;
@@ -69322,7 +69479,7 @@ function hashFiles(globber_1, currentWorkspace_1) {
     return internal_hash_files_awaiter(this, arguments, void 0, function* (globber, currentWorkspace, verbose = false) {
         var _a, e_1, _b, _c;
         var _d;
-        const writeDelegate = verbose ? core.info : core.debug;
+        const writeDelegate = verbose ? internal_hash_files_core.info : internal_hash_files_core.debug;
         let hasMatch = false;
         const githubWorkspace = currentWorkspace
             ? currentWorkspace
@@ -69636,8 +69793,6 @@ function getRuntimeToken() {
     return token;
 }
 //# sourceMappingURL=cacheUtils.js.map
-;// external "url"
-
 ;// ./node_modules/@typespec/ts-http-runtime/dist/esm/abort-controller/AbortError.js
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
@@ -74264,7 +74419,7 @@ function delay_delay(timeInMs, options) {
  * @param e - Something thrown from a try block
  * @returns The error message or a string of the input
  */
-function getErrorMessage(e) {
+function error_getErrorMessage(e) {
     if (isError(e)) {
         return e.message;
     }
@@ -75012,7 +75167,7 @@ function tryCreateTracingClient() {
         });
     }
     catch (e) {
-        esm_log_logger.warning(`Error when creating the TracingClient: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Error when creating the TracingClient: ${error_getErrorMessage(e)}`);
         return undefined;
     }
 }
@@ -75036,7 +75191,7 @@ function tryCreateSpan(tracingClient, request, spanAttributes) {
         return { span, tracingContext: updatedOptions.tracingOptions.tracingContext };
     }
     catch (e) {
-        esm_log_logger.warning(`Skipping creating a tracing span due to an error: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Skipping creating a tracing span due to an error: ${error_getErrorMessage(e)}`);
         return undefined;
     }
 }
@@ -75052,7 +75207,7 @@ function tryProcessError(span, error) {
         span.end();
     }
     catch (e) {
-        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${error_getErrorMessage(e)}`);
     }
 }
 function tryProcessResponse(span, response) {
@@ -75073,7 +75228,7 @@ function tryProcessResponse(span, response) {
         span.end();
     }
     catch (e) {
-        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${getErrorMessage(e)}`);
+        esm_log_logger.warning(`Skipping tracing span processing due to an error: ${error_getErrorMessage(e)}`);
     }
 }
 //# sourceMappingURL=tracingPolicy.js.map
@@ -94205,7 +94360,7 @@ function storageRetryPolicy(options = {}) {
                         error = e;
                     }
                     else {
-                        storage_common_dist_esm_log_logger.error(`RetryPolicy: Caught error, message: ${getErrorMessage(e)}`);
+                        storage_common_dist_esm_log_logger.error(`RetryPolicy: Caught error, message: ${error_getErrorMessage(e)}`);
                         throw e;
                     }
                 }
@@ -123265,6 +123420,78 @@ function saveCacheV2(paths_1, key_1, options_1) {
     });
 }
 //# sourceMappingURL=cache.js.map
+;// ./src/gha/save.ts
+
+
+
+// Returns whether a new cache was saved.
+async function saveToGha(cachePaths, cacheKey) {
+    let cacheSaved = false;
+    // Save the cache to GitHub Actions
+    info(`Saving cache with key: ${cacheKey}`);
+    try {
+        await cache_saveCache(cachePaths, cacheKey);
+        info('Cache saved successfully');
+        cacheSaved = true;
+    }
+    catch (error) {
+        if (error instanceof ReserveCacheError) {
+            info('Cache already exists, skipping save.');
+        }
+        else {
+            warning(`Failed to save cache: ${getErrorMessage(error)}`);
+        }
+    }
+    return cacheSaved;
+}
+
+;// ./src/gcp/compression.ts
+
+function isZstdAvailable() {
+    try {
+        __WEBPACK_EXTERNAL_MODULE_child_process_execSync__('zstd --version', { stdio: 'ignore' });
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function parseGcpCompressionInput(inputVal) {
+    if (!inputVal || inputVal.trim() === '') {
+        return 'zstd';
+    }
+    const val = inputVal.trim().toLowerCase();
+    if (val === 'zstd' || val === 'gzip') {
+        return val;
+    }
+    throw new Error(`Invalid compression value for input 'gcp-compression': '${inputVal}'. Expected 'zstd' or 'gzip'.`);
+}
+
+;// ./src/gcp/inputs.ts
+/* unused harmony import specifier */ var gcp_inputs_core;
+/* unused harmony import specifier */ var inputs_parseGcpCompressionInput;
+/* unused harmony import specifier */ var inputs_isZstdAvailable;
+
+
+function getGcpInputs() {
+    const gcpBucket = gcp_inputs_core.getInput('gcp-bucket');
+    const gcpCompression = inputs_parseGcpCompressionInput(gcp_inputs_core.getInput('gcp-compression'));
+    if (gcpBucket && gcpCompression === 'zstd' && !inputs_isZstdAvailable()) {
+        throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
+    }
+    return { gcpBucket, gcpCompression };
+}
+function saveGcpState({ gcpBucket, gcpCompression }) {
+    gcp_inputs_core.saveState('gcp-bucket', gcpBucket);
+    gcp_inputs_core.saveState('gcp-compression', gcpCompression);
+}
+function getGcpPostState() {
+    const gcpBucket = getState('gcp-bucket');
+    const gcpCompression = getState('gcp-compression');
+    const useZstd = gcpCompression === 'zstd';
+    return { gcpBucket, useZstd };
+}
+
 // EXTERNAL MODULE: ./node_modules/google-auth-library/build/src/index.js
 var build_src = __nccwpck_require__(492);
 // EXTERNAL MODULE: ./node_modules/@google-cloud/projectify/build/src/index.js
@@ -139016,46 +139243,13 @@ class TransferManager {
 
 
 
-;// ./src/delete-old-caches.ts
-var DeleteOldCachesMode;
-(function (DeleteOldCachesMode) {
-    DeleteOldCachesMode["Disabled"] = "false";
-    DeleteOldCachesMode["Enabled"] = "true";
-    DeleteOldCachesMode["Required"] = "required";
-})(DeleteOldCachesMode || (DeleteOldCachesMode = {}));
-function parseDeleteOldCachesMode(inputValue) {
-    switch (inputValue) {
-        case DeleteOldCachesMode.Disabled:
-        case DeleteOldCachesMode.Enabled:
-        case DeleteOldCachesMode.Required:
-            return inputValue;
-        default:
-            throw new Error(`Invalid value for input 'delete-old-caches': '${inputValue}'. Expected 'true', 'false', or 'required'.`);
-    }
-}
-
-;// ./src/post.ts
+;// ./src/gcp/save.ts
 
 
 
 
 
 
-
-
-const post_dirname = __WEBPACK_EXTERNAL_MODULE_path_default__.dirname(__WEBPACK_EXTERNAL_MODULE_url_fileURLToPath__(import.meta.url));
-function post_getErrorMessage(error) {
-    return error instanceof Error ? error.message : String(error);
-}
-function isZstdAvailable() {
-    try {
-        __WEBPACK_EXTERNAL_MODULE_child_process_execSync__('zstd --version', { stdio: 'ignore' });
-        return true;
-    }
-    catch {
-        return false;
-    }
-}
 function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths }) {
     return new Promise((resolve, reject) => {
         const tarArgs = ['-cf', '-', ...excludePaths, ...includePaths];
@@ -139092,158 +139286,91 @@ function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, i
         compressProc.stdout.pipe(outStream);
     });
 }
+// Returns whether a new cache was saved.
+async function saveToGcs(cachePaths, cacheKey, restoreKey, { gcpBucket, useZstd }) {
+    let cacheSaved = false;
+    if (useZstd && !isZstdAvailable()) {
+        throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
+    }
+    // Save the cache to Google Cloud Storage
+    info(`Saving cache to GCS with key: ${cacheKey}`);
+    try {
+        const depotPath = getState('depot');
+        const cwd = process.platform === 'win32' && depotPath ? depotPath.split(':')[0] + ':/' : '/';
+        const excludePaths = cachePaths.filter(p => p.startsWith('!')).map(p => {
+            const rel = __WEBPACK_EXTERNAL_MODULE_path_default__.relative(cwd, p.slice(1));
+            return `--exclude=${process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel}`;
+        });
+        const includePaths = cachePaths.filter(p => !p.startsWith('!')).map(p => {
+            const rel = __WEBPACK_EXTERNAL_MODULE_path_default__.relative(cwd, p);
+            return process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel;
+        });
+        const compressCmd = useZstd ? 'zstd' : 'gzip';
+        const compressArgs = useZstd ? ['-T0'] : ['-c'];
+        const ext = useZstd ? '.tar.zst' : '.tar.gz';
+        const storage = new Storage();
+        const bucket = storage.bucket(gcpBucket);
+        const exactFile = bucket.file(`${cacheKey}${ext}`);
+        const outStream = exactFile.createWriteStream({
+            metadata: {
+                contentType: useZstd ? 'application/zstd' : 'application/gzip'
+            }
+        });
+        info(`Streaming tar + ${useZstd ? 'zstd' : 'gzip'} directly to GCS (${cacheKey}${ext})...`);
+        await streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths });
+        if (restoreKey !== cacheKey) {
+            info(`Copying cache to restore key: ${restoreKey}${ext}`);
+            const restoreFile = bucket.file(`${restoreKey}${ext}`);
+            await exactFile.copy(restoreFile);
+        }
+        info('Cache saved to GCS successfully');
+        cacheSaved = true;
+    }
+    catch (error) {
+        warning(`Failed to save cache to GCS: ${getErrorMessage(error)}`);
+    }
+    return cacheSaved;
+}
+
+;// ./src/post.ts
+
+
+
+
+
+
+
+
+
 async function run() {
     try {
         // Get state from main action
-        const cachePathsJson = getState('cache-paths');
-        const cacheKey = getState('cache-key');
-        const restoreKey = getState('restore-key');
-        const deleteOldCachesState = getState('delete-old-caches');
-        const token = getState('token');
-        const saveAlways = getState('save-always') === 'true';
-        const cacheMatchedKey = getState('cache-matched-key');
-        const repository = getState('repository');
-        const ref = getState('ref');
-        const defaultBranch = getState('default-branch');
-        const gcpBucket = getState('gcp-bucket');
-        const gcpCompression = getState('gcp-compression');
-        const useZstd = gcpCompression === 'zstd';
-        if (!cachePathsJson || !cacheKey) {
-            info('No cache state found. Skipping post action.');
+        const state = getSharedPostState();
+        const ghaState = getGhaPostState();
+        const gcpState = getGcpPostState();
+        if (!hasCompleteRestore(state))
             return;
-        }
-        // Never save a depot that may contain a partially restored cache, e.g., because the
-        // job was cancelled while restoring. That would poison the cache for later runs.
-        if (getState('restore-complete') !== 'true') {
-            info('Restoring the cache did not complete. Skipping cache save.');
+        const deleteOldCachesMode = parseDeleteOldCachesMode(ghaState.deleteOldCachesState);
+        const cachePaths = JSON.parse(state.cachePathsJson);
+        if (!shouldSaveCache(state))
             return;
-        }
-        const deleteOldCachesMode = parseDeleteOldCachesMode(deleteOldCachesState);
-        const deleteOldCaches = deleteOldCachesMode !== DeleteOldCachesMode.Disabled;
-        const requireOldCacheDeletion = deleteOldCachesMode === DeleteOldCachesMode.Required;
-        const cachePaths = JSON.parse(cachePathsJson);
-        // Determine if we should save the cache
-        // - If saveAlways is true, save regardless of job status
-        // - Otherwise, only save if the job succeeded
-        // Get job status from input (evaluated at post-step time)
-        const jobStatus = getInput('_job-status') || 'success';
-        info(`Job status: ${jobStatus}, save-always: ${saveAlways}`);
-        const shouldSave = saveAlways || jobStatus === 'success';
-        if (!shouldSave) {
-            info('Job failed and save-always is not enabled. Skipping cache save.');
-            return;
-        }
-        // Don't save if we got an exact cache hit (cache is already up to date)
-        if (cacheMatchedKey === cacheKey) {
-            info('Cache hit occurred on the exact key, not saving cache.');
-            return;
-        }
         let cacheSaved = false;
         if (cachePaths.length > 0) {
-            if (gcpBucket) {
-                if (useZstd && !isZstdAvailable()) {
-                    throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
-                }
-                // Save the cache to Google Cloud Storage
-                info(`Saving cache to GCS with key: ${cacheKey}`);
-                try {
-                    const depotPath = getState('depot');
-                    const cwd = process.platform === 'win32' && depotPath ? depotPath.split(':')[0] + ':/' : '/';
-                    const excludePaths = cachePaths.filter(p => p.startsWith('!')).map(p => {
-                        const rel = __WEBPACK_EXTERNAL_MODULE_path_default__.relative(cwd, p.slice(1));
-                        return `--exclude=${process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel}`;
-                    });
-                    const includePaths = cachePaths.filter(p => !p.startsWith('!')).map(p => {
-                        const rel = __WEBPACK_EXTERNAL_MODULE_path_default__.relative(cwd, p);
-                        return process.platform === 'win32' ? rel.replace(/\\/g, '/') : rel;
-                    });
-                    const compressCmd = useZstd ? 'zstd' : 'gzip';
-                    const compressArgs = useZstd ? ['-T0'] : ['-c'];
-                    const ext = useZstd ? '.tar.zst' : '.tar.gz';
-                    const storage = new Storage();
-                    const bucket = storage.bucket(gcpBucket);
-                    const exactFile = bucket.file(`${cacheKey}${ext}`);
-                    const outStream = exactFile.createWriteStream({
-                        metadata: {
-                            contentType: useZstd ? 'application/zstd' : 'application/gzip'
-                        }
-                    });
-                    info(`Streaming tar + ${useZstd ? 'zstd' : 'gzip'} directly to GCS (${cacheKey}${ext})...`);
-                    await streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, includePaths });
-                    if (restoreKey !== cacheKey) {
-                        info(`Copying cache to restore key: ${restoreKey}${ext}`);
-                        const restoreFile = bucket.file(`${restoreKey}${ext}`);
-                        await exactFile.copy(restoreFile);
-                    }
-                    info('Cache saved to GCS successfully');
-                    cacheSaved = true;
-                }
-                catch (error) {
-                    warning(`Failed to save cache to GCS: ${post_getErrorMessage(error)}`);
-                }
+            if (gcpState.gcpBucket) {
+                cacheSaved = await saveToGcs(cachePaths, state.cacheKey, state.restoreKey, gcpState);
             }
             else {
-                // Save the cache to GitHub Actions
-                info(`Saving cache with key: ${cacheKey}`);
-                try {
-                    await cache_saveCache(cachePaths, cacheKey);
-                    info('Cache saved successfully');
-                    cacheSaved = true;
-                }
-                catch (error) {
-                    if (error instanceof ReserveCacheError) {
-                        info('Cache already exists, skipping save.');
-                    }
-                    else {
-                        warning(`Failed to save cache: ${post_getErrorMessage(error)}`);
-                    }
-                }
+                cacheSaved = await saveToGha(cachePaths, state.cacheKey);
             }
         }
         if (!cacheSaved) {
             info('No new cache was saved. Skipping old cache deletion.');
             return;
         }
-        // Check if on default branch
-        const isDefaultBranch = ref === `refs/heads/${defaultBranch}`;
-        // Run Pkg.gc() and handle old caches using the Julia script
-        if (deleteOldCaches && !isDefaultBranch) {
-            // GITHUB_ACTION_PATH points to the action root directory
-            // __dirname points to dist/post/ when bundled, so go up two levels to get to root
-            const actionPath = process.env.GITHUB_ACTION_PATH || __WEBPACK_EXTERNAL_MODULE_path_default__.resolve(post_dirname, '..', '..');
-            const handleCachesScript = __WEBPACK_EXTERNAL_MODULE_path_default__.join(actionPath, 'handle_caches.jl');
-            const allowFailure = (!requireOldCacheDeletion).toString();
-            info(`Running Pkg.gc() and cleaning up old caches...`);
-            core_debug(`Action path: ${actionPath}`);
-            core_debug(`Handle caches script: ${handleCachesScript}`);
-            try {
-                await exec('julia', [
-                    handleCachesScript,
-                    'rm',
-                    repository,
-                    restoreKey,
-                    ref,
-                    allowFailure
-                ], {
-                    env: {
-                        ...process.env,
-                        GH_TOKEN: token
-                    }
-                });
-            }
-            catch (error) {
-                if (requireOldCacheDeletion) {
-                    setFailed(`Failed to delete old caches: ${post_getErrorMessage(error)}`);
-                    return;
-                }
-                else {
-                    warning(`Failed to delete old caches: ${post_getErrorMessage(error)}`);
-                }
-            }
-        }
+        await deleteOldCaches(deleteOldCachesMode, ghaState, state.restoreKey);
     }
     catch (error) {
-        warning(`Post action failed: ${post_getErrorMessage(error)}`);
+        warning(`Post action failed: ${getErrorMessage(error)}`);
     }
 }
 run();
