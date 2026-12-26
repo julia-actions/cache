@@ -36,6 +36,12 @@ async function run() {
             return;
         }
 
+        // Old caches are GitHub Actions caches, so there are none to delete when using GCS.
+        if (gcpState.gcpBucket) {
+            core.info('Saved to Google Cloud Storage. Skipping old cache deletion, which only applies to GitHub Actions caches.');
+            return;
+        }
+
         await deleteOldCaches(deleteOldCachesMode, ghaState, state.restoreKey);
     } catch (error) {
         core.warning(`Post action failed: ${getErrorMessage(error)}`);
