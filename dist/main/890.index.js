@@ -1,9 +1,9 @@
-export const id = 890;
-export const ids = [890];
-export const modules = {
+export const __webpack_esm_id__ = 890;
+export const __webpack_esm_ids__ = [890];
+export const __webpack_esm_modules__ = {
 
-/***/ 8890:
-/***/ ((module, __unused_webpack_exports, __webpack_require__) => {
+/***/ 8890
+(module, __unused_webpack_exports, __webpack_require__) {
 
 
 const Queue = __webpack_require__(538);
@@ -78,10 +78,10 @@ const pLimit = concurrency => {
 module.exports = pLimit;
 
 
-/***/ }),
+/***/ },
 
-/***/ 538:
-/***/ ((module) => {
+/***/ 538
+(module) {
 
 class Node {
 	/// value;
@@ -153,6 +153,6 @@ class Queue {
 module.exports = Queue;
 
 
-/***/ })
+/***/ }
 
 };

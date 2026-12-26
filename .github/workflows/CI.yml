@@ -4,16 +4,17 @@ on:
   push:
     branches:
       - main
-    paths: &paths
+    paths:
       - 'action.yml'
       - 'handle_caches.jl'
       - 'package.json'
       - 'package-lock.json'
+      - '.tool-versions'
       - 'src/**'
       - 'dist/**'
       - '.github/**'
   pull_request:
-    paths: *paths
+  merge_group:
 
 # needed to allow julia-actions/cache to delete old caches that it has created
 permissions:
@@ -27,7 +28,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: '24'
+        node-version-file: '.tool-versions'
     - run: npm ci
     - run: npm run build
     - name: Check dist is up to date
@@ -66,7 +67,7 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macOS-latest
+          # - macOS-latest # TODO: Uncomment this line (https://github.com/julia-actions/cache/issues/299)
         exclude:
           # Test Julia "1.0" on Linux only
           - version: "1.0"
@@ -124,7 +125,7 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macOS-latest
+          # - macOS-latest # TODO: Uncomment this line (https://github.com/julia-actions/cache/issues/299)
         exclude:
           # Test Julia "1.0" on Linux only
           - version: "1.0"
@@ -184,6 +185,9 @@ jobs:
       cache-name: ${{ steps.cache-name.outputs.cache-name }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      with:
+        version: "1"
     - name: Set cache-name
       id: cache-name
       run: |
@@ -216,6 +220,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      with:
+        version: "1"
     - name: Restore cache
       id: cache
       uses: ./
@@ -260,6 +267,9 @@ jobs:
       cache-name: ${{ steps.cache-name.outputs.cache-name }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      with:
+        version: "1"
     - name: Set cache-name
       id: cache-name
       run: |
@@ -292,6 +302,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      with:
+        version: "1"
     - name: Add General registry clone
       shell: julia --color=yes {0}
       run: |
