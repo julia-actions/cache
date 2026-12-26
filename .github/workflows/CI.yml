@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-    paths: &paths
+    paths:
       - 'action.yml'
       - 'handle_caches.jl'
       - 'package.json'
@@ -13,7 +13,6 @@ on:
       - 'dist/**'
       - '.github/**'
   pull_request:
-    paths: *paths
   merge_group:
 
 # needed to allow julia-actions/cache to delete old caches that it has created
