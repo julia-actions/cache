@@ -1,3 +1,7 @@
+import * as core from '@actions/core';
+import { isZstdAvailable, parseGcpCompressionInput } from './compression.js';
+import type { GcpCompression } from './compression.js';
+
     const gcpBucket = core.getInput('gcp-bucket');
     const gcpCompression = parseGcpCompressionInput(core.getInput('gcp-compression'));
 

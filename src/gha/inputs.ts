@@ -1,3 +1,6 @@
+import * as core from '@actions/core';
+import { DeleteOldCachesMode, parseDeleteOldCachesMode } from './delete-old-caches.js';
+
     const deleteOldCachesMode = parseDeleteOldCachesMode(core.getInput('delete-old-caches'));
     const token = core.getInput('token');
 

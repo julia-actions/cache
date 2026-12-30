@@ -1,3 +1,10 @@
+import * as core from '@actions/core';
+import * as exec from '@actions/exec';
+import fs from 'fs';
+import { getErrorMessage } from './errors.js';
+import type { Inputs } from './inputs.js';
+import type { CacheSetup } from './setup.js';
+
     // Whether the depot is in a consistent state, i.e., the restore either completed or
     // did not start. Only then may the post step save it: if restoring failed, or if the job
     // gets cancelled while restoring, the depot may contain partially extracted files, and

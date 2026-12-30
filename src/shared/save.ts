@@ -1,3 +1,6 @@
+import * as core from '@actions/core';
+import type { SharedPostState } from './state.js';
+
     if (!cachePathsJson || !cacheKey) {
         core.info('No cache state found. Skipping post action.');
         return;

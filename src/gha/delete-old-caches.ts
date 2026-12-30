@@ -1,3 +1,9 @@
+import * as core from '@actions/core';
+import * as exec from '@actions/exec';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { getErrorMessage } from '../shared/errors.js';
+import type { GhaPostState } from './inputs.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export enum DeleteOldCachesMode {
     Disabled = 'false',

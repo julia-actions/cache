@@ -1,3 +1,12 @@
+import * as core from '@actions/core';
+import path from 'path';
+import { spawn } from 'child_process';
+import type { Writable } from 'stream';
+import { Storage as GoogleCloudStorage } from '@google-cloud/storage';
+import { getErrorMessage } from '../shared/errors.js';
+import { isZstdAvailable } from './compression.js';
+import type { GcpPostState } from './inputs.js';
+
 interface StreamSaveOptions {
     outStream: Writable;
     compressCmd: string;

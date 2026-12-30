@@ -1,4 +1,9 @@
-function lstatOrUndefined(p: string): fs.Stats | undefined {
+import * as core from '@actions/core';
+import fs from 'fs';
+import path from 'path';
+import { getErrorMessage } from '../shared/errors.js';
+
+export function lstatOrUndefined(p: string): fs.Stats | undefined {
     try {
         return fs.lstatSync(p);
     } catch {
@@ -20,7 +25,7 @@ function renameOrCopy(src: string, dst: string): void {
 
 // Moves what a restore unpacked under src to dst, merging into directories that
 // already exist there and replacing files that do.
-function moveInto(src: string, dst: string): void {
+export function moveInto(src: string, dst: string): void {
     const dstStat = lstatOrUndefined(dst);
     if (dstStat === undefined) {
         renameOrCopy(src, dst);
@@ -37,21 +42,21 @@ function moveInto(src: string, dst: string): void {
 
 // A cache path that is a symlink to a directory (e.g. artifacts kept on a larger
 // disk) is restored into its target rather than replaced.
-function followDirSymlink(p: string): string {
+export function followDirSymlink(p: string): string {
     if (lstatOrUndefined(p)?.isSymbolicLink() && fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) {
         return fs.realpathSync(p);
     }
     return p;
 }
 
-const STAGING_PREFIX = '.restore-';
+export const STAGING_PREFIX = '.restore-';
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
 // Removes staging directories left behind by restores that were killed before they
 // could clean up (e.g. a cancelled job). Only old ones: several runners can share a
 // depot, and a recent one may belong to a restore still in progress. A staging
 // directory's own mtime only changes when tar creates its first entry.
-function removeStaleStagingDirs(depotPath: string): void {
+export function removeStaleStagingDirs(depotPath: string): void {
     let names: string[];
     try {
         names = fs.readdirSync(depotPath);

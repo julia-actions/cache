@@ -1,3 +1,9 @@
+import * as core from '@actions/core';
+import * as cache from '@actions/cache';
+import { getErrorMessage } from '../shared/errors.js';
+import type { RestoreResult } from '../shared/restore.js';
+import type { CacheSetup } from '../shared/setup.js';
+
     try {
         const restoredKey = await cache.restoreCache(cachePaths, key, [restoreKey]);
         if (restoredKey) {

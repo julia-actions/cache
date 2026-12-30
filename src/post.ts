@@ -1,12 +1,12 @@
 import * as core from '@actions/core';
-import * as exec from '@actions/exec';
-import * as cache from '@actions/cache';
-import path from 'path';
-import { spawn, execSync } from 'child_process';
-import { fileURLToPath } from 'url';
-import type { Writable } from 'stream';
-import { Storage as GoogleCloudStorage } from '@google-cloud/storage';
-import { DeleteOldCachesMode, parseDeleteOldCachesMode } from './delete-old-caches.js';
+import { getErrorMessage } from './shared/errors.js';
+import { hasCompleteRestore, shouldSaveCache } from './shared/save.js';
+import { getSharedPostState } from './shared/state.js';
+import { deleteOldCaches, parseDeleteOldCachesMode } from './gha/delete-old-caches.js';
+import { getGhaPostState } from './gha/inputs.js';
+import { saveToGha } from './gha/save.js';
+import { getGcpPostState } from './gcp/inputs.js';
+import { saveToGcs } from './gcp/save.js';
 
 async function run() {
     try {

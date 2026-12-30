@@ -1,6 +1,8 @@
-type GcpCompression = 'zstd' | 'gzip';
+import { execSync } from 'child_process';
 
-function isZstdAvailable(): boolean {
+export type GcpCompression = 'zstd' | 'gzip';
+
+export function isZstdAvailable(): boolean {
     try {
         execSync('zstd --version', { stdio: 'ignore' });
         return true;
@@ -9,7 +11,7 @@ function isZstdAvailable(): boolean {
     }
 }
 
-function parseGcpCompressionInput(inputVal: string): GcpCompression {
+export function parseGcpCompressionInput(inputVal: string): GcpCompression {
     if (!inputVal || inputVal.trim() === '') {
         return 'zstd';
     }

@@ -1,3 +1,5 @@
+import * as core from '@actions/core';
+
     const cacheName = core.getInput('cache-name');
     const includeMatrix = core.getInput('include-matrix') === 'true';
     const depot = core.getInput('depot');

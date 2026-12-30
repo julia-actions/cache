@@ -1,3 +1,7 @@
+import * as core from '@actions/core';
+import type { Inputs } from './inputs.js';
+import type { CacheSetup } from './setup.js';
+
     core.saveState('cache-paths', JSON.stringify(cachePaths));
     core.saveState('cache-key', key);
     core.saveState('restore-key', restoreKey);

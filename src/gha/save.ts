@@ -1,3 +1,7 @@
+import * as core from '@actions/core';
+import * as cache from '@actions/cache';
+import { getErrorMessage } from '../shared/errors.js';
+
     // Save the cache to GitHub Actions
     core.info(`Saving cache with key: ${cacheKey}`);
     try {

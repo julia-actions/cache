@@ -1,15 +1,14 @@
 import * as core from '@actions/core';
-import * as exec from '@actions/exec';
-import * as cache from '@actions/cache';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
-import { spawn, execSync } from 'child_process';
-import type { ChildProcess } from 'child_process';
-import type { Readable } from 'stream';
-import { pipeline } from 'stream/promises';
-import { Storage as GoogleCloudStorage } from '@google-cloud/storage';
-import { parseDeleteOldCachesMode } from './delete-old-caches.js';
+import { getErrorMessage } from './shared/errors.js';
+import { getInputs } from './shared/inputs.js';
+import { finishRestore } from './shared/restore.js';
+import type { RestoreResult } from './shared/restore.js';
+import { setUpCache } from './shared/setup.js';
+import { saveSharedState } from './shared/state.js';
+import { getGhaInputs, saveGhaState } from './gha/inputs.js';
+import { restoreFromGha } from './gha/restore.js';
+import { getGcpInputs, saveGcpState } from './gcp/inputs.js';
+import { restoreFromGcs } from './gcp/restore.js';
 
 async function run() {
     try {

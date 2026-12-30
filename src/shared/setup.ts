@@ -1,3 +1,8 @@
+import * as core from '@actions/core';
+import fs from 'fs';
+import os from 'os';
+import type { Inputs } from './inputs.js';
+
     // Determine depot path
     let depotPath;
     if (depot) {

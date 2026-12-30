@@ -1,3 +1,17 @@
+import * as core from '@actions/core';
+import fs from 'fs';
+import path from 'path';
+import { spawn } from 'child_process';
+import type { ChildProcess } from 'child_process';
+import type { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
+import { Storage as GoogleCloudStorage } from '@google-cloud/storage';
+import { getErrorMessage } from '../shared/errors.js';
+import type { RestoreResult } from '../shared/restore.js';
+import type { CacheSetup } from '../shared/setup.js';
+import type { GcpInputs } from './inputs.js';
+import { STAGING_PREFIX, followDirSymlink, lstatOrUndefined, moveInto, removeStaleStagingDirs } from './staging.js';
+
 interface StreamGcsRestoreOptions {
     inStream: Readable;
     useZstd: boolean;
