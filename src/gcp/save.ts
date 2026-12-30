@@ -59,6 +59,14 @@ function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, i
     });
 }
 
+// Returns whether a new cache was saved.
+export async function saveToGcs(
+    cachePaths: string[],
+    cacheKey: string,
+    restoreKey: string,
+    { gcpBucket, useZstd }: GcpPostState,
+): Promise<boolean> {
+    let cacheSaved = false;
     if (useZstd && !isZstdAvailable()) {
         throw new Error("zstd is not available on this runner. Please install zstd or set `gcp-compression: 'gzip'` to use gzip compression.");
     }
@@ -104,3 +112,5 @@ function streamSave({ outStream, compressCmd, compressArgs, cwd, excludePaths, i
     } catch (error) {
         core.warning(`Failed to save cache to GCS: ${getErrorMessage(error)}`);
     }
+    return cacheSaved;
+}

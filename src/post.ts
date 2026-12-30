@@ -11,14 +11,23 @@ import { saveToGcs } from './gcp/save.js';
 async function run() {
     try {
         // Get state from main action
+        const state = getSharedPostState();
+        const ghaState = getGhaPostState();
+        const gcpState = getGcpPostState();
 
-        const deleteOldCachesMode = parseDeleteOldCachesMode(deleteOldCachesState);
-        const cachePaths = JSON.parse(cachePathsJson) as string[];
+        if (!hasCompleteRestore(state)) return;
+
+        const deleteOldCachesMode = parseDeleteOldCachesMode(ghaState.deleteOldCachesState);
+        const cachePaths = JSON.parse(state.cachePathsJson) as string[];
+
+        if (!shouldSaveCache(state)) return;
 
         let cacheSaved = false;
         if (cachePaths.length > 0) {
-            if (gcpBucket) {
+            if (gcpState.gcpBucket) {
+                cacheSaved = await saveToGcs(cachePaths, state.cacheKey, state.restoreKey, gcpState);
             } else {
+                cacheSaved = await saveToGha(cachePaths, state.cacheKey);
             }
         }
 
@@ -27,6 +36,7 @@ async function run() {
             return;
         }
 
+        await deleteOldCaches(deleteOldCachesMode, ghaState, state.restoreKey);
     } catch (error) {
         core.warning(`Post action failed: ${getErrorMessage(error)}`);
     }

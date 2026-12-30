@@ -3,6 +3,27 @@ import fs from 'fs';
 import os from 'os';
 import type { Inputs } from './inputs.js';
 
+export interface CacheSetup {
+    depotPath: string;
+    registriesPath: string;
+    cachePaths: string[];
+    key: string;
+    restoreKey: string;
+}
+
+export function setUpCache({
+    cacheName,
+    includeMatrix,
+    depot,
+    cacheArtifacts,
+    cachePackages,
+    cacheRegistries,
+    cacheCompiled,
+    cacheScratchspaces,
+    cacheLogs,
+    cacheObjcache,
+    keyPrefix,
+}: Inputs): CacheSetup {
     // Determine depot path
     let depotPath;
     if (depot) {
@@ -113,3 +134,6 @@ import type { Inputs } from './inputs.js';
     core.setOutput('cache-key', key);
     core.info(`Cache key: ${key}`);
     core.info(`Restore key: ${restoreKey}`);
+
+    return { depotPath, registriesPath, cachePaths, key, restoreKey };
+}

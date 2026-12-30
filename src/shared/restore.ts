@@ -5,11 +5,20 @@ import { getErrorMessage } from './errors.js';
 import type { Inputs } from './inputs.js';
 import type { CacheSetup } from './setup.js';
 
+export interface RestoreResult {
+    cacheHit: string;
     // Whether the depot is in a consistent state, i.e., the restore either completed or
     // did not start. Only then may the post step save it: if restoring failed, or if the job
     // gets cancelled while restoring, the depot may contain partially extracted files, and
     // saving it would poison the cache for later runs.
+    restoreComplete: boolean;
+}
 
+export async function finishRestore(
+    { cacheRegistries }: Inputs,
+    { depotPath, registriesPath }: CacheSetup,
+    { cacheHit, restoreComplete }: RestoreResult,
+): Promise<void> {
     if (restoreComplete) {
         core.saveState('restore-complete', 'true');
     }
@@ -50,3 +59,4 @@ import type { CacheSetup } from './setup.js';
             core.info('Registries directory does not exist or is empty. Skipping registry update');
         }
     }
+}

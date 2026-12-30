@@ -2,6 +2,9 @@ import * as core from '@actions/core';
 import * as cache from '@actions/cache';
 import { getErrorMessage } from '../shared/errors.js';
 
+// Returns whether a new cache was saved.
+export async function saveToGha(cachePaths: string[], cacheKey: string): Promise<boolean> {
+    let cacheSaved = false;
     // Save the cache to GitHub Actions
     core.info(`Saving cache with key: ${cacheKey}`);
     try {
@@ -15,3 +18,5 @@ import { getErrorMessage } from '../shared/errors.js';
             core.warning(`Failed to save cache: ${getErrorMessage(error)}`);
         }
     }
+    return cacheSaved;
+}

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { getErrorMessage } from '../shared/errors.js';
 import type { GhaPostState } from './inputs.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 export enum DeleteOldCachesMode {
     Disabled = 'false',
     Enabled = 'true',
@@ -24,6 +25,11 @@ export function parseDeleteOldCachesMode(inputValue: string): DeleteOldCachesMod
     }
 }
 
+export async function deleteOldCaches(
+    deleteOldCachesMode: DeleteOldCachesMode,
+    { token, repository, ref, defaultBranch }: GhaPostState,
+    restoreKey: string,
+): Promise<void> {
     const deleteOldCaches = deleteOldCachesMode !== DeleteOldCachesMode.Disabled;
     const requireOldCacheDeletion = deleteOldCachesMode === DeleteOldCachesMode.Required;
 
@@ -64,3 +70,4 @@ export function parseDeleteOldCachesMode(inputValue: string): DeleteOldCachesMod
             }
         }
     }
+}

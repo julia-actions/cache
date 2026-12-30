@@ -56,6 +56,12 @@ async function streamGcsRestore({ inStream, useZstd, cwd }: StreamGcsRestoreOpti
     if (firstError !== undefined) throw firstError;
 }
 
+export async function restoreFromGcs(
+    { depotPath, cachePaths, key, restoreKey }: CacheSetup,
+    { gcpBucket, gcpCompression }: GcpInputs,
+): Promise<RestoreResult> {
+    let cacheHit = '';
+    let restoreComplete = true;
     try {
         const storage = new GoogleCloudStorage();
         const bucket = storage.bucket(gcpBucket);
@@ -126,3 +132,5 @@ async function streamGcsRestore({ inStream, useZstd, cwd }: StreamGcsRestoreOpti
         restoreComplete = false;
         core.warning(`Failed to restore cache from GCS: ${getErrorMessage(error)}`);
     }
+    return { cacheHit, restoreComplete };
+}

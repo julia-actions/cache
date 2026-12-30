@@ -12,19 +12,28 @@ import { restoreFromGcs } from './gcp/restore.js';
 
 async function run() {
     try {
-        // Get inputs
+        const inputs = getInputs();
+        const ghaInputs = getGhaInputs();
+        const gcpInputs = getGcpInputs();
+
+        const setup = setUpCache(inputs);
 
         // Save state for post action
+        saveSharedState(inputs, setup);
+        saveGhaState(ghaInputs);
+        saveGcpState(gcpInputs);
 
         // Restore cache
-        let cacheHit = '';
-        let restoreComplete = true;
-        if (cachePaths.length > 0) {
-            if (gcpBucket) {
+        let result: RestoreResult = { cacheHit: '', restoreComplete: true };
+        if (setup.cachePaths.length > 0) {
+            if (gcpInputs.gcpBucket) {
+                result = await restoreFromGcs(setup, gcpInputs);
             } else {
+                result = await restoreFromGha(setup);
             }
         }
 
+        await finishRestore(inputs, setup, result);
     } catch (error) {
         core.setFailed(getErrorMessage(error));
     }

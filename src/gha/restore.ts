@@ -4,6 +4,9 @@ import { getErrorMessage } from '../shared/errors.js';
 import type { RestoreResult } from '../shared/restore.js';
 import type { CacheSetup } from '../shared/setup.js';
 
+export async function restoreFromGha({ cachePaths, key, restoreKey }: CacheSetup): Promise<RestoreResult> {
+    let cacheHit = '';
+    let restoreComplete = true;
     try {
         const restoredKey = await cache.restoreCache(cachePaths, key, [restoreKey]);
         if (restoredKey) {
@@ -17,3 +20,5 @@ import type { CacheSetup } from '../shared/setup.js';
         restoreComplete = false;
         core.warning(`Failed to restore cache: ${getErrorMessage(error)}`);
     }
+    return { cacheHit, restoreComplete };
+}

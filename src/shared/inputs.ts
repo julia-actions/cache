@@ -1,5 +1,21 @@
 import * as core from '@actions/core';
 
+export interface Inputs {
+    cacheName: string;
+    includeMatrix: boolean;
+    depot: string;
+    cacheArtifacts: boolean;
+    cachePackages: boolean;
+    cacheRegistries: boolean;
+    cacheCompiled: boolean;
+    cacheScratchspaces: boolean;
+    cacheLogs: boolean;
+    cacheObjcache: boolean;
+    saveAlways: boolean;
+    keyPrefix: string;
+}
+
+export function getInputs(): Inputs {
     const cacheName = core.getInput('cache-name');
     const includeMatrix = core.getInput('include-matrix') === 'true';
     const depot = core.getInput('depot');
@@ -12,3 +28,18 @@ import * as core from '@actions/core';
     const cacheObjcache = core.getInput('cache-objcache') === 'true';
     const saveAlways = core.getInput('save-always') === 'true';
     const keyPrefix = core.getInput('key-prefix');
+    return {
+        cacheName,
+        includeMatrix,
+        depot,
+        cacheArtifacts,
+        cachePackages,
+        cacheRegistries,
+        cacheCompiled,
+        cacheScratchspaces,
+        cacheLogs,
+        cacheObjcache,
+        saveAlways,
+        keyPrefix,
+    };
+}
